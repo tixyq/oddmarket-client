@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.MenuItem;
+import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
@@ -50,18 +51,19 @@ public class WebActivity extends Activity {
         rootLayout.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.FILL_PARENT,
                 ViewGroup.LayoutParams.FILL_PARENT));
-        rootLayout.setBackgroundColor(Theme.windowBackground());
         final boolean ghostHidden = getIntent().getBooleanExtra("ghost_hidden", false);
-        GhostTitle.insertSpacer(rootLayout, Theme.windowBackground(),
-                ghostHidden ? GhostTitle.compactHeightPx(this) : GhostTitle.heightPx(this));
+        rootLayout.setPadding(0, ghostHidden ? GhostTitle.compactHeightPx(this) : GhostTitle.heightPx(this), 0, 0);
 
         CookieHelper.prepare(this);
-        webView = new WebView(this);
+        webView = new FocusWebView(this);
         LinearLayout.LayoutParams webParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.FILL_PARENT, 0, 1.0f);
         webView.setLayoutParams(webParams);
 
         Utils.configureWebView(webView);
+        webView.setId(Utils.generateViewId());
+        webView.setFocusable(true);
+        webView.setFocusableInTouchMode(true);
         webView.setBackgroundColor(Theme.windowBackground());
         CookieHelper.enableCookiesForWebView(webView);
 
@@ -105,7 +107,11 @@ public class WebActivity extends Activity {
 
         setContentView(rootLayout);
         ghostTitle = GhostTitle.attach(this).setBackVisible(true).setMenuVisible(false)
-                .setMode(ghostHidden ? GhostTitle.MODE_HIDDEN : GhostTitle.MODE_NORMAL);
+                .setMode(ghostHidden ? GhostTitle.MODE_HIDDEN : GhostTitle.MODE_NORMAL)
+                .setSnowEnabled(false);
+        ghostTitle.setNextFocusDownId(webView.getId());
+        webView.setNextFocusUpId(ghostTitle.getId());
+        webView.requestFocus();
 
         currentUrl = getIntent().getStringExtra("url");
         if (currentUrl == null || currentUrl.length() == 0) {
@@ -114,7 +120,7 @@ public class WebActivity extends Activity {
 
         currentUrl = MainActivity.applyRussianDomain(this, currentUrl);
 
-        webView.setWebViewClient(new WebViewClient() {
+        webView.setWebViewClient(Utils.trustSsl(new WebViewClient() {
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
@@ -155,6 +161,11 @@ public class WebActivity extends Activity {
 
                 CookieHelper.flush();
 
+                if (webView != null && !isFinishing() && !webView.hasFocus()
+                        && (ghostTitle == null || !ghostTitle.hasFocus()) && !webView.isInTouchMode()) {
+                    webView.requestFocus();
+                }
+
                 if (isBareCompletionUrl(url)) {
 
                     view.loadUrl("javascript:(function(){try{var h=document.documentElement?document.documentElement.outerHTML:'';"
@@ -167,11 +178,7 @@ public class WebActivity extends Activity {
             public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
                 Toast.makeText(WebActivity.this, description, Toast.LENGTH_SHORT).show();
             }
-
-            public void onReceivedSslError(WebView view, android.webkit.SslErrorHandler handler, android.net.http.SslError error) {
-                handler.proceed();
-            }
-        });
+        }));
 
         webView.loadUrl(currentUrl);
     }
@@ -234,6 +241,23 @@ public class WebActivity extends Activity {
         CookieHelper.flush();
         SingleInstance.release(this);
         super.onDestroy();
+    }
+
+    private final class FocusWebView extends WebView {
+        FocusWebView(android.content.Context context) {
+            super(context);
+        }
+
+        @Override
+        public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+            boolean handled = super.dispatchKeyEvent(event);
+            if (!handled && event.getAction() == android.view.KeyEvent.ACTION_DOWN
+                    && event.getKeyCode() == android.view.KeyEvent.KEYCODE_DPAD_UP
+                    && !isInTouchMode() && ghostTitle != null) {
+                return ghostTitle.requestFocus(View.FOCUS_UP);
+            }
+            return handled;
+        }
     }
 
     @Override

@@ -18,8 +18,6 @@ import android.widget.TextView;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.InputStreamReader;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.Locale;
@@ -57,11 +55,13 @@ public final class Utils {
 
     static {
         if (android.os.Build.VERSION.SDK_INT >= 9) {
-            BG.allowCoreThreadTimeOut(true);
+            try {
+                Api9.allowCoreThreadTimeOut(BG);
+            } catch (Throwable ignored) {
+            }
         }
     }
 
-    /** Shared bounded pool for short background work (replaces ad-hoc threads: less stack memory, no thread bursts). */
     public static void runBackground(final Runnable task) {
         try {
             BG.execute(new Runnable() {
@@ -76,7 +76,6 @@ public final class Utils {
         }
     }
 
-    /** "%.1f" in Locale.US without String.format (which is slow and allocation-heavy on old Dalvik). */
     public static String formatOneDecimal(double value) {
         long tenths = Math.round(value * 10d);
         long abs = tenths < 0 ? -tenths : tenths;
@@ -140,39 +139,26 @@ public final class Utils {
         return false;
     }
 
-    private static final Method APPLY_METHOD;
-    static {
-        Method m;
-        try {
-            m = SharedPreferences.Editor.class.getMethod("apply");
-        } catch (NoSuchMethodException e) {
-            m = null;
-        }
-        APPLY_METHOD = m;
-    }
-
     public static void postFrame(View v, Runnable r) {
         if (v == null) return;
         if (android.os.Build.VERSION.SDK_INT >= 16) {
-            v.postOnAnimation(r);
+            Api16.postOnAnimation(v, r);
         } else {
             v.postDelayed(r, 16L);
         }
     }
 
-    private static Method layerTypeMethod;
-    private static boolean layerTypeLooked;
+    public static android.webkit.WebViewClient trustSsl(android.webkit.WebViewClient client) {
+        if (android.os.Build.VERSION.SDK_INT >= 8) {
+            return Api8.trustSsl(client);
+        }
+        return client;
+    }
 
-    /** View.setLayerType(HARDWARE / NONE) where it exists (API 11+). Returns whether it was applied. */
     public static boolean setLayerType(View v, boolean hardware) {
         if (v == null || android.os.Build.VERSION.SDK_INT < 11) return false;
         try {
-            if (!layerTypeLooked) {
-                layerTypeLooked = true;
-                layerTypeMethod = View.class.getMethod("setLayerType", int.class, android.graphics.Paint.class);
-            }
-            if (layerTypeMethod == null) return false;
-            layerTypeMethod.invoke(v, hardware ? 2 : 0, null);
+            Api11.setLayerType(v, hardware);
             return true;
         } catch (Throwable t) {
             return false;
@@ -190,11 +176,11 @@ public final class Utils {
     }
 
     public static void savePrefs(SharedPreferences.Editor editor) {
-        if (APPLY_METHOD != null) {
+        if (android.os.Build.VERSION.SDK_INT >= 9) {
             try {
-                APPLY_METHOD.invoke(editor);
+                Api9.apply(editor);
                 return;
-            } catch (Exception e) {
+            } catch (Throwable e) {
             }
         }
         editor.commit();
@@ -226,46 +212,36 @@ public final class Utils {
 
         if (android.os.Build.VERSION.SDK_INT >= 21) {
             try {
-                java.lang.reflect.Method m = WebSettings.class.getMethod("setMixedContentMode", int.class);
-                java.lang.reflect.Field f = WebSettings.class.getField("MIXED_CONTENT_ALWAYS_ALLOW");
-                m.invoke(settings, f.getInt(null));
-            } catch (Exception e) {
+                Api21.allowMixedContent(settings);
+            } catch (Throwable e) {
             }
         }
     }
 
     private static void enableDomStorage(WebSettings settings) {
+        if (android.os.Build.VERSION.SDK_INT < 7) return;
         try {
-            Method m = WebSettings.class.getMethod("setDomStorageEnabled", boolean.class);
-            m.invoke(settings, true);
-        } catch (Exception e) {
+            Api7.enableDomStorage(settings);
+        } catch (Throwable e) {
         }
     }
 
     private static void enableDatabase(WebView webView) {
+        if (android.os.Build.VERSION.SDK_INT < 5) return;
         try {
-            WebSettings settings = webView.getSettings();
-            Method setEnabled = WebSettings.class.getMethod("setDatabaseEnabled", boolean.class);
-            Method setPath = WebSettings.class.getMethod("setDatabasePath", String.class);
             java.io.File dir = webView.getContext().getDir("webview_dbs", 0);
-            setPath.invoke(settings, dir.getAbsolutePath());
-            setEnabled.invoke(settings, true);
-        } catch (Exception e) {
+            Api5.enableDatabase(webView.getSettings(), dir.getAbsolutePath());
+        } catch (Throwable e) {
         }
     }
 
     private static void enableAppCache(WebView webView) {
+        if (android.os.Build.VERSION.SDK_INT < 7) return;
         try {
-            WebSettings settings = webView.getSettings();
-            Method setPath = WebSettings.class.getMethod("setAppCachePath", String.class);
-            Method setMax = WebSettings.class.getMethod("setAppCacheMaxSize", long.class);
-            Method setEnabled = WebSettings.class.getMethod("setAppCacheEnabled", boolean.class);
             java.io.File dir = new java.io.File(webView.getContext().getCacheDir(), "webview_cache");
             dir.mkdirs();
-            setPath.invoke(settings, dir.getAbsolutePath());
-            setMax.invoke(settings, 8L * 1024L * 1024L);
-            setEnabled.invoke(settings, true);
-        } catch (Exception e) {
+            Api7.enableAppCache(webView.getSettings(), dir.getAbsolutePath(), 8L * 1024L * 1024L);
+        } catch (Throwable e) {
         }
     }
 
@@ -277,9 +253,8 @@ public final class Utils {
 
         if (android.os.Build.VERSION.SDK_INT >= 11) {
             try {
-                Method m = WebSettings.class.getMethod("setDisplayZoomControls", boolean.class);
-                m.invoke(settings, false);
-            } catch (Exception e) {
+                Api11.setDisplayZoomControls(settings, false);
+            } catch (Throwable e) {
             }
         }
     }
@@ -287,9 +262,8 @@ public final class Utils {
     public static void refreshOptionsMenu(Activity activity) {
         if (android.os.Build.VERSION.SDK_INT >= 11) {
             try {
-                Method m = Activity.class.getMethod("invalidateOptionsMenu");
-                m.invoke(activity);
-            } catch (Exception e) {
+                Api11.invalidateOptionsMenu(activity);
+            } catch (Throwable e) {
             }
         }
     }
@@ -297,9 +271,8 @@ public final class Utils {
     public static void showInActionBar(MenuItem item, int flag) {
         if (android.os.Build.VERSION.SDK_INT >= 11) {
             try {
-                Method m = MenuItem.class.getMethod("setShowAsAction", int.class);
-                m.invoke(item, flag);
-            } catch (Exception e) {
+                Api11.setShowAsAction(item, flag);
+            } catch (Throwable e) {
             }
         }
     }
@@ -510,18 +483,10 @@ public final class Utils {
         return downloadAndDecodeBitmap(urlStr, maxDimensionPx, false);
     }
 
-    /**
-     * @param opaque true for images without transparency (screenshots, banners): decoded as RGB_565,
-     *               i.e. 2 bytes/pixel instead of 4. Icons keep ARGB_8888 to preserve alpha.
-     */
     public static Bitmap downloadAndDecodeBitmap(String urlStr, int maxDimensionPx, boolean opaque) throws Exception {
         return downloadAndDecodeBitmap(urlStr, maxDimensionPx, opaque, false);
     }
 
-    /**
-     * @param pooled list icons only: decode into a recycled bitmap from BitmapPool (API 11+) and make the
-     *               result reusable in turn.
-     */
     public static Bitmap downloadAndDecodeBitmap(String urlStr, int maxDimensionPx, boolean opaque, boolean pooled) throws Exception {
 
         File file = ImageDiskCache.fetchFile(urlStr, 5000);
@@ -618,21 +583,19 @@ public final class Utils {
         return incoming.getApplicationContext();
     }
 
-    /** Bumped on every live theme / language change; see SingleInstance. */
     public static volatile int settingsVersion = 0;
 
     private static void setConfigLocale(Configuration config, Locale locale) {
         if (android.os.Build.VERSION.SDK_INT >= 17) {
             try {
-                Configuration.class.getMethod("setLocale", Locale.class).invoke(config, locale);
+                Api17.setLocale(config, locale);
                 return;
-            } catch (Exception e) {
+            } catch (Throwable e) {
             }
         }
         config.locale = locale;
     }
 
-    /** Applies the saved app language to already created contexts (activity, application) without a restart. */
     public static void switchLocaleLive(Context... contexts) {
         try {
             if (contexts == null || contexts.length == 0) return;
@@ -653,12 +616,11 @@ public final class Utils {
         }
     }
 
-    /** Rebuilds an activity: Activity.recreate() where it exists (API 11+), otherwise a silent restart of the screen. */
     public static void recreateCompat(Activity activity) {
         if (activity == null || activity.isFinishing()) return;
         if (android.os.Build.VERSION.SDK_INT >= 11) {
             try {
-                Activity.class.getMethod("recreate").invoke(activity);
+                Api11.recreate(activity);
                 return;
             } catch (Throwable ignored) {
             }
@@ -667,10 +629,11 @@ public final class Utils {
             Intent again = activity.getIntent();
             activity.finish();
             activity.startActivity(again);
-            try {
-                Activity.class.getMethod("overridePendingTransition", int.class, int.class)
-                        .invoke(activity, 0, 0);
-            } catch (Throwable ignored) {
+            if (android.os.Build.VERSION.SDK_INT >= 5) {
+                try {
+                    Api5.overridePendingTransition(activity, 0, 0);
+                } catch (Throwable ignored) {
+                }
             }
         } catch (Throwable ignored) {
         }
@@ -687,15 +650,12 @@ public final class Utils {
 
             if (android.os.Build.VERSION.SDK_INT >= 17) {
                 try {
-                    Method setLocaleMethod = Configuration.class.getMethod("setLocale", Locale.class);
-                    setLocaleMethod.invoke(config, locale);
-
-                    Method createConfigContextMethod = Context.class.getMethod("createConfigurationContext", Configuration.class);
-                    Context wrapped = (Context) createConfigContextMethod.invoke(base, config);
+                    Api17.setLocale(config, locale);
+                    Context wrapped = Api17.configurationContext(base, config);
                     if (wrapped != null) {
                         return wrapped;
                     }
-                } catch (Exception e) {
+                } catch (Throwable e) {
                 }
             }
 
@@ -717,25 +677,20 @@ public final class Utils {
         return dir;
     }
 
-    private static void setWorldPermission(File file, String methodName, String permissionLabel) {
+    public static void setWorldReadable(File file) {
+        if (android.os.Build.VERSION.SDK_INT < 9) return;
         try {
-            java.lang.reflect.Method m = File.class.getMethod(methodName, boolean.class, boolean.class);
-            m.invoke(file, true, false);
-        } catch (Exception e) {
-            try {
-                java.lang.reflect.Method m1 = File.class.getMethod(methodName, boolean.class);
-                m1.invoke(file, true);
-            } catch (Exception e2) {
-            }
+            Api9.setWorldReadable(file);
+        } catch (Throwable ignored) {
         }
     }
 
-    public static void setWorldReadable(File file) {
-        setWorldPermission(file, "setReadable", "readable");
-    }
-
     public static void setWorldExecutable(File file) {
-        setWorldPermission(file, "setExecutable", "executable");
+        if (android.os.Build.VERSION.SDK_INT < 9) return;
+        try {
+            Api9.setWorldExecutable(file);
+        } catch (Throwable ignored) {
+        }
     }
 
     public static boolean canWriteTo(File dir) {
@@ -760,5 +715,42 @@ public final class Utils {
             return externalDir;
         }
         return internalApkDownloadDir(context);
+    }
+
+    private static final int[][] API_STEPS = {
+        {1,0,0,1},{1,1,0,2},{1,5,0,3},{1,6,0,4},{2,0,0,5},{2,0,1,6},{2,1,0,7},{2,2,0,8},
+        {2,3,0,9},{2,3,3,10},{3,0,0,11},{3,1,0,12},{3,2,0,13},{4,0,0,14},{4,0,3,15},
+        {4,1,0,16},{4,2,0,17},{4,3,0,18},{4,4,0,19},{5,0,0,21},{5,1,0,22},{6,0,0,23},
+        {7,0,0,24},{7,1,0,25},{8,0,0,26},{8,1,0,27},{9,0,0,28},{10,0,0,29},{11,0,0,30},
+        {12,0,0,31},{12,1,0,32},{13,0,0,33},{14,0,0,34},{15,0,0,35},{16,0,0,36}
+    };
+
+    public static int apiForAndroid(String minAndroid) {
+        if (minAndroid == null) return 1;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\d+(?:\\.\\d+)*").matcher(minAndroid);
+        if (!m.find()) return 1;
+        String[] parts = m.group().split("\\.");
+        int[] p = new int[3];
+        for (int i = 0; i < 3 && i < parts.length; i++) {
+            try {
+                p[i] = Integer.parseInt(parts[i]);
+            } catch (NumberFormatException e) {
+                p[i] = 0;
+            }
+        }
+        int api = 1;
+        for (int s = 0; s < API_STEPS.length; s++) {
+            int[] st = API_STEPS[s];
+            boolean le = true;
+            for (int i = 0; i < 3; i++) {
+                if (st[i] != p[i]) {
+                    le = st[i] < p[i];
+                    break;
+                }
+            }
+            if (le) api = st[3];
+            else break;
+        }
+        return api;
     }
 }

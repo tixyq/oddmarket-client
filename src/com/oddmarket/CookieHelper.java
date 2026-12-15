@@ -19,17 +19,10 @@ public final class CookieHelper {
 
     private static volatile Context pendingContext;
 
-    /** Cheap: only remembers the context. The WebView cookie stack is created on first real use. */
     public static void init(Context context) {
         pendingContext = context.getApplicationContext();
     }
 
-    /**
-     * Must be called on the UI thread BEFORE the first {@code new WebView(...)}.
-     * WebView on Android < 4.4 (pre-Chromium) requires CookieSyncManager to already exist
-     * when it is constructed, otherwise it throws IllegalStateException
-     * ("CookieSyncManager::createInstance() needs to be called before ...getInstance()").
-     */
     public static void prepare(Context context) {
         if (pendingContext == null && context != null) pendingContext = context.getApplicationContext();
         ensureInit();
@@ -48,7 +41,6 @@ public final class CookieHelper {
             CookieManager cookieManager = CookieManager.getInstance();
             cookieManager.setAcceptCookie(true);
         } catch (Throwable t) {
-            // Never let cookie setup take the whole screen down.
         }
 
         initialized = true;
@@ -61,10 +53,8 @@ public final class CookieHelper {
         cookieManager.setAcceptCookie(true);
         if (Build.VERSION.SDK_INT >= 21) {
             try {
-                java.lang.reflect.Method m = CookieManager.class.getMethod(
-                        "setAcceptThirdPartyCookies", android.webkit.WebView.class, boolean.class);
-                m.invoke(cookieManager, webView, true);
-            } catch (Exception e) {
+                Api21.acceptThirdPartyCookies(cookieManager, webView);
+            } catch (Throwable e) {
             }
         }
     }
@@ -103,10 +93,8 @@ public final class CookieHelper {
         ensureInit();
         if (Build.VERSION.SDK_INT >= 21) {
             try {
-                CookieManager cm = CookieManager.getInstance();
-                java.lang.reflect.Method flushMethod = cm.getClass().getMethod("flush");
-                flushMethod.invoke(cm);
-            } catch (Exception e) {
+                Api21.flushCookies(CookieManager.getInstance());
+            } catch (Throwable e) {
             }
         } else {
             try {
@@ -117,10 +105,43 @@ public final class CookieHelper {
         }
     }
 
+    private static final long SESSION_TTL_MS = 30L * 24 * 60 * 60 * 1000;
+
     public static void clearSessionCookie(String url) {
         ensureInit();
         CookieManager cookieManager = CookieManager.getInstance();
-        cookieManager.setCookie(url, "PHPSESSID=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT");
+        String[] domains = {"", "; Domain=oddmarket.ct.ws", "; Domain=.oddmarket.ct.ws"};
+        String[] paths = {"/", "/c.php"};
+        for (int i = 0; i < domains.length; i++) {
+            for (int j = 0; j < paths.length; j++) {
+                cookieManager.setCookie(url, "PHPSESSID=; Path=" + paths[j] + domains[i]
+                        + "; Expires=Thu, 01 Jan 1970 00:00:01 GMT");
+            }
+        }
         flush();
+    }
+
+    public static void persistSession(String url) {
+        try {
+            ensureInit();
+            CookieManager cookieManager = CookieManager.getInstance();
+            String all = cookieManager.getCookie(url);
+            if (all == null) return;
+            String[] parts = all.split(";");
+            for (int i = 0; i < parts.length; i++) {
+                String part = parts[i].trim();
+                if (!part.startsWith("PHPSESSID=")) continue;
+                String value = part.substring("PHPSESSID=".length());
+                if (value.length() == 0) return;
+                java.text.SimpleDateFormat fmt =
+                        new java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", java.util.Locale.US);
+                fmt.setTimeZone(java.util.TimeZone.getTimeZone("GMT"));
+                String expires = fmt.format(new java.util.Date(System.currentTimeMillis() + SESSION_TTL_MS));
+                cookieManager.setCookie(url, "PHPSESSID=" + value + "; Path=/; Expires=" + expires);
+                flush();
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
     }
 }

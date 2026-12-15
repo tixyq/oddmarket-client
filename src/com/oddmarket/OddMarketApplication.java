@@ -25,14 +25,15 @@ public class OddMarketApplication extends Application {
         super.onCreate();
         FileLogger.init(this);
         installCrashLogger();
-        StrictModeSetup.enableIfDebuggable(this);
+        if (android.os.Build.VERSION.SDK_INT >= 9) {
+            StrictModeSetup.enableIfDebuggable(this);
+        }
         Utils.disableConnectionReuse();
         CookieHelper.init(this);
 
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         Theme.init(this, prefs);
 
-        // Everything not needed for the first frame runs off the main thread.
         final Context app = this;
         Utils.runBackground(new Runnable() {
             public void run() {
@@ -78,7 +79,6 @@ public class OddMarketApplication extends Application {
             registerReceiver(new android.content.BroadcastReceiver() {
                 @Override
                 public void onReceive(Context context, android.content.Intent intent) {
-                    // Debounce: bulk installs/updates fire dozens of package events in a row.
                     main.removeCallbacks(recheck);
                     main.postDelayed(recheck, 5000L);
                 }

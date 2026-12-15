@@ -15,14 +15,13 @@ public class UpdateCheckReceiver extends BroadcastReceiver {
                 || "android.intent.action.MY_PACKAGE_REPLACED".equals(action);
         if (rearm) UpdateScheduler.schedule(app);
 
-        // goAsync() exists since API 11; older systems just run the work on the shared background pool.
-        final PendingResult pending = android.os.Build.VERSION.SDK_INT >= 11 ? goAsync() : null;
+        final Object pending = android.os.Build.VERSION.SDK_INT >= 11 ? Api11.goAsync(this) : null;
         Utils.runBackground(new Runnable() {
             public void run() {
                 try {
                     UpdateChecker.check(app);
                 } finally {
-                    if (pending != null) pending.finish();
+                    if (pending != null) Api11.finish(pending);
                 }
             }
         });

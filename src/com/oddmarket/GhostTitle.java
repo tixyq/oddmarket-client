@@ -3,6 +3,7 @@ package com.oddmarket;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
@@ -32,6 +33,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 
 public class GhostTitle extends View {
 
@@ -60,8 +62,6 @@ public class GhostTitle extends View {
     private static final int BLUR_FIRST_DIV = 16;
     private static final int BLUR_STEPS = 2;
 
-    // Capture rate cap. The real interval still adapts to how long a capture takes (3x its cost), so slow
-    // devices keep the same ~1/3 duty cycle as before; fast ones now refresh twice as often.
     private static final int BLUR_REAL_FPS = 20;
     private static final long BLUR_REAL_MS = 1000L / BLUR_REAL_FPS;
     private static final long BLUR_TICK_MS = 33L;
@@ -90,29 +90,36 @@ public class GhostTitle extends View {
 
     private static final float TITLE_FADE_FRACTION = 0.6f;
 
-    private static final class Btn {
+    static final class Btn {
         int id;
         int kind;
         final Rect bounds = new Rect();
     }
 
-    private final Activity activity;
+    final Activity activity;
     private final float density;
-    private final int barPx;
+    final int barPx;
     private final int slopPx;
     private final float iconScale;
     private final float shadowScale;
 
-    private final Btn backBtn = new Btn();
-    private final Btn menuBtn = new Btn();
-    private final Btn searchBtn = new Btn();
+    final Btn backBtn = new Btn();
+    final Btn menuBtn = new Btn();
+    final Btn searchBtn = new Btn();
     private final List<Btn> visibleBtns = new ArrayList<Btn>();
 
     private boolean showBack = false;
     private boolean showMenu = false;
     private boolean showSearch = false;
 
-    private CharSequence title = "";
+    CharSequence title = "";
+
+    private CharSequence altTitle;
+    private View altAnchor;
+    private boolean altActive = false;
+    private float altP = 0f;
+    private long altAnimTime = 0L;
+    private static final int ALT_FADE_MS = 90;
 
     private Bitmap titleBmp;
     private final Paint titleBmpPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -129,6 +136,7 @@ public class GhostTitle extends View {
     private final Paint.FontMetrics fontMetrics = new Paint.FontMetrics();
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pressPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint focusPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint surfacePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint scrimPaint = new Paint();
     private final Paint blurPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -152,6 +160,46 @@ public class GhostTitle extends View {
     private int blurCur = 0;
     private boolean selfPass = false;
     private boolean progressTickPending = false;
+
+    private static final int SNOW_CELL = 16;
+    private static final int SNOW_SMALL = 3;
+    private static final int SNOW_CELLS = 7;
+    private static final int SNOW_MAX = 24;
+    private static final long SNOW_FRAME_MS = 40L;
+    private static final long SNOW_MAX_DT_MS = 100L;
+    private static final long BLUR_SAFETY_SNOW_MS = 500L;
+    private Bitmap snowBmp;
+    private boolean snowBroken = false;
+    private boolean snowEnabled = true;
+    private boolean snowReady = false;
+    private boolean snowTickPending = false;
+    private boolean snowPass = false;
+    private long snowLastMs = 0L;
+    private int snowCount = 0;
+    private final float[] snowX = new float[SNOW_MAX];
+    private final float[] snowY = new float[SNOW_MAX];
+    private final float[] snowVy = new float[SNOW_MAX];
+    private final float[] snowPhase = new float[SNOW_MAX];
+    private final float[] snowFreq = new float[SNOW_MAX];
+    private final float[] snowAmp = new float[SNOW_MAX];
+    private final float[] snowSize = new float[SNOW_MAX];
+    private final int[] snowCell = new int[SNOW_MAX];
+    private final Paint snowPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final Rect snowSrc = new Rect();
+    private final RectF snowDst = new RectF();
+    private final Random snowRnd = new Random();
+
+    private static final float SNOW_ALPHA = 0.4f;
+    private static final float SNOW_SIZE_BY_HEIGHT = 0.33f;
+    private static final float SNOW_SIZE_BY_WIDTH = 0.045f;
+    private final Runnable snowTick = new Runnable() {
+        public void run() {
+            snowTickPending = false;
+            selfPass = true;
+            snowPass = true;
+            invalidate();
+        }
+    };
     private final Runnable blurRefresh = new Runnable() {
         public void run() {
             blurPending = false;
@@ -262,7 +310,7 @@ public class GhostTitle extends View {
                 }
             };
 
-    private GhostTitle(Activity activity) {
+    GhostTitle(Activity activity) {
         super(activity);
         this.activity = activity;
         this.blurEnabled = Utils.isBlurEnabled(activity);
@@ -274,7 +322,8 @@ public class GhostTitle extends View {
         this.iconScale = Math.max(0.85f, Math.min(1f, barDp / 48f));
         this.shadowScale = barDp / (float) MAX_HEIGHT_DP;
 
-        setFocusable(false);
+        setFocusable(true);
+        setFocusableInTouchMode(false);
         setClickable(true);
 
         backBtn.id = ID_BACK;
@@ -293,6 +342,7 @@ public class GhostTitle extends View {
         strokePaint.setStrokeWidth(Math.max(2f * density, 2f));
 
         pressPaint.setStyle(Paint.Style.FILL);
+        focusPaint.setStyle(Paint.Style.FILL);
         surfacePaint.setStyle(Paint.Style.FILL);
 
         progressFillPaint.setColor(Theme.PROGRESS_COLOR);
@@ -327,17 +377,18 @@ public class GhostTitle extends View {
     }
 
     public static GhostTitle attach(Activity activity) {
-        GhostTitle ghost = new GhostTitle(activity);
+        GhostTitle ghost = android.os.Build.VERSION.SDK_INT >= 16 ? new GhostTitle16(activity) : new GhostTitle(activity);
+        ghost.setId(Utils.generateViewId());
         ghost.setTitle(activity.getTitle());
         ViewGroup content = (ViewGroup) activity.findViewById(android.R.id.content);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.FILL_PARENT, heightPx(activity) + slopPx(activity), Gravity.TOP);
         content.addView(ghost, lp);
-        installMenuKeyHook(activity);
+        installMenuKeyHook(activity, ghost);
         return ghost;
     }
 
-    private static void installMenuKeyHook(final Activity activity) {
+    private static void installMenuKeyHook(final Activity activity, final GhostTitle ghost) {
         try {
             final Window w = activity.getWindow();
             final Window.Callback orig = w.getCallback();
@@ -350,8 +401,15 @@ public class GhostTitle extends View {
                                     && a[0] instanceof KeyEvent) {
                                 KeyEvent e = (KeyEvent) a[0];
                                 if (e.getKeyCode() == KeyEvent.KEYCODE_MENU) {
-                                    if (e.getAction() == KeyEvent.ACTION_UP && !e.isCanceled()) {
+                                    if (e.getAction() == KeyEvent.ACTION_UP && (e.getFlags() & 0x20) == 0) {
                                         openMenu(activity);
+                                    }
+                                    return Boolean.TRUE;
+                                }
+                                if (e.getKeyCode() == KeyEvent.KEYCODE_SEARCH && ghost.showSearch
+                                        && ghost.searchAction != null) {
+                                    if (e.getAction() == KeyEvent.ACTION_UP && (e.getFlags() & 0x20) == 0) {
+                                        ghost.fire(ghost.searchBtn);
                                     }
                                     return Boolean.TRUE;
                                 }
@@ -402,27 +460,56 @@ public class GhostTitle extends View {
         return this;
     }
 
-    public GhostTitle setBackVisible(boolean visible) {
-        showBack = visible;
-        layoutDirty = true;
+    public GhostTitle setAltTitle(CharSequence t, View anchor) {
+        altTitle = t;
+        altAnchor = anchor;
+        updateAlt();
         invalidate();
         return this;
     }
 
-    private Runnable searchAction;
+    private boolean updateAlt() {
+        boolean on = false;
+        if (altTitle != null && altTitle.length() > 0 && altAnchor != null && scrollTarget != null
+                && mode == MODE_AUTO && altAnchor.getHeight() > 0) {
+            int top = 0;
+            View v = altAnchor;
+            while (v != null && v != scrollTarget) {
+                top += v.getTop();
+                if (!(v.getParent() instanceof View)) { top = 0; break; }
+                v = (View) v.getParent();
+            }
+            on = v == scrollTarget && top + altAnchor.getHeight() - scrollTarget.getScrollY() <= barPx;
+        }
+        boolean changed = on != altActive;
+        altActive = on;
+        return changed;
+    }
 
-    public GhostTitle setSearchAction(Runnable action) {
-        searchAction = action;
+    public GhostTitle setBackVisible(boolean visible) {
+        showBack = visible;
+        layoutDirty = true;
+        syncFocusable();
+        invalidate();
         return this;
     }
 
-    private Runnable logoAction;
-    private boolean logoShown;
+    Runnable searchAction;
+
+    public GhostTitle setSearchAction(Runnable action) {
+        searchAction = action;
+        syncFocusable();
+        return this;
+    }
+
+    Runnable logoAction;
+    boolean logoShown;
     private boolean logoPressed;
-    private final RectF logoHit = new RectF();
+    final RectF logoHit = new RectF();
 
     public GhostTitle setLogoAction(Runnable action) {
         logoAction = action;
+        syncFocusable();
         return this;
     }
 
@@ -435,6 +522,7 @@ public class GhostTitle extends View {
     public GhostTitle setSearchVisible(boolean visible) {
         showSearch = visible;
         layoutDirty = true;
+        syncFocusable();
         invalidate();
         return this;
     }
@@ -442,6 +530,19 @@ public class GhostTitle extends View {
     public GhostTitle setMenuVisible(boolean visible) {
         showMenu = visible;
         layoutDirty = true;
+        syncFocusable();
+        invalidate();
+        return this;
+    }
+
+    public GhostTitle setSnowEnabled(boolean on) {
+        if (on == snowEnabled) return this;
+        snowEnabled = on;
+        if (!on) {
+            removeCallbacks(snowTick);
+            snowTickPending = false;
+            snowLastMs = 0L;
+        }
         invalidate();
         return this;
     }
@@ -551,6 +652,8 @@ public class GhostTitle extends View {
 
         pressPaint.setShader(softShader(Color.red(pressColor), Color.green(pressColor),
                 Color.blue(pressColor), 255));
+        int fc = Theme.listItemFocused();
+        focusPaint.setShader(softShader(Color.red(fc), Color.green(fc), Color.blue(fc), 255));
         buildScrim();
     }
 
@@ -579,6 +682,10 @@ public class GhostTitle extends View {
             refreshBlurEnabled();
             refreshAnimEnabled();
         }
+        if (!hasWindowFocus && keyPressed) {
+            keyPressed = false;
+            invalidate();
+        }
     }
 
     public int lineAlpha() {
@@ -592,6 +699,9 @@ public class GhostTitle extends View {
         if (!on) {
             hideP = hideTarget;
             lastAnimTime = 0L;
+            removeCallbacks(snowTick);
+            snowTickPending = false;
+            snowLastMs = 0L;
         }
         invalidate();
     }
@@ -620,6 +730,14 @@ public class GhostTitle extends View {
         }
         removeCallbacks(progressTick);
         progressTickPending = false;
+        removeCallbacks(snowTick);
+        snowTickPending = false;
+        snowLastMs = 0L;
+        snowReady = false;
+        if (snowBmp != null) {
+            snowBmp.recycle();
+            snowBmp = null;
+        }
         super.onDetachedFromWindow();
     }
 
@@ -634,6 +752,7 @@ public class GhostTitle extends View {
     private void handleScroll() {
         if (scrollTarget == null) return;
         int y = scrollTarget.getScrollY();
+        if (updateAlt()) invalidate();
         if (y != lastScrollY) lastScrollMs = SystemClock.uptimeMillis();
         if (mode != MODE_AUTO) {
             lastScrollY = y;
@@ -675,6 +794,26 @@ public class GhostTitle extends View {
         invalidate();
     }
 
+    private void stepAltFade() {
+        float target = altActive ? 1f : 0f;
+        if (!animEnabled || getWidth() == 0) {
+            altP = target;
+            altAnimTime = 0L;
+            return;
+        }
+        if (altP == target) {
+            altAnimTime = 0L;
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        if (altAnimTime == 0L) altAnimTime = now;
+        float step = (now - altAnimTime) / (float) ALT_FADE_MS;
+        altAnimTime = now;
+        if (altP < target) altP = Math.min(target, altP + step);
+        else altP = Math.max(target, altP - step);
+        invalidate();
+    }
+
     private float hidden() {
         if (mode == MODE_AUTO) return hideP;
         return hideP * hideP * (3f - 2f * hideP);
@@ -684,6 +823,7 @@ public class GhostTitle extends View {
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
         layoutDirty = true;
+        snowReady = false;
     }
 
     private void ensureLayout() {
@@ -715,32 +855,45 @@ public class GhostTitle extends View {
         if (showMenu) visibleBtns.add(menuBtn);
     }
 
-    private List<Btn> visibleButtons() {
+    List<Btn> visibleButtons() {
         ensureLayout();
         return visibleBtns;
     }
 
+    private CharSequence currentTitle() {
+        return (altActive || altP > 0f) ? altTitle : title;
+    }
+
     private CharSequence ellipsizedTitle(float avail) {
-        if (ellipsizedText != null && ellipsizedSource == title && ellipsizedAvail == avail) {
+        if (ellipsizedText != null && ellipsizedSource == currentTitle() && ellipsizedAvail == avail) {
             return ellipsizedText;
         }
-        ellipsizedSource = title;
+        ellipsizedSource = currentTitle();
         ellipsizedAvail = avail;
-        ellipsizedText = TextUtils.ellipsize(title, textPaint, avail, TextUtils.TruncateAt.END);
+        ellipsizedText = TextUtils.ellipsize(currentTitle(), textPaint, avail, TextUtils.TruncateAt.END);
         return ellipsizedText;
     }
 
     @Override
     protected void onDraw(Canvas c) {
         stepAnimation();
+        updateAlt();
+        stepAltFade();
         float hid = hidden();
         int w = getWidth();
         int h = barPx;
+        validateFocusTarget();
+        final boolean showFocus = isFocused() && focusTarget >= 0;
 
         drawBlurBackdrop(c, w, h);
         surfacePaint.setAlpha((blurEnabled && !blurBroken) ? 255 - GLASS_SEE_THROUGH : 255);
         c.drawRect(0f, 0f, w, h, surfacePaint);
         c.drawRect(0f, 0f, w, SCRIM_HEIGHT_DP * density, scrimPaint);
+
+        if (animEnabled && snowEnabled && !snowBroken && Theme.isDark() && snowSeason() && (mode == MODE_AUTO || hid < 1f)) {
+            drawSnow(c, w, h);
+        }
+        snowPass = false;
 
         List<Btn> buttons = visibleButtons();
 
@@ -759,6 +912,11 @@ public class GhostTitle extends View {
         } else {
             cy = h / 2f - hid * h * 0.6f;
             titleAlpha = (int) (255 * (1f - hid));
+        }
+        if (!altActive && titleAlpha > 0) altP = 0f;
+        if (altActive || altP > 0f) {
+            cy = h / 2f;
+            titleAlpha = (int) (255 * altP + 0.5f);
         }
 
         CharSequence text = null;
@@ -784,12 +942,16 @@ public class GhostTitle extends View {
                 titleBmpDst.set(left, top, left + iw, top + ih);
                 titleBmpPaint.setAlpha(titleAlpha);
                 if (iw > 0f) {
+                    if (showFocus && focusTarget == T_LOGO && logoAction != null) {
+                        float lrx = iw / 2f + 14f * density;
+                        drawSoft(c, keyPressed ? pressPaint : focusPaint, left + iw / 2f, h / 2f, lrx, h * 0.5f);
+                    }
                     c.drawBitmap(titleBmp, titleBmpSrc, titleBmpDst, titleBmpPaint);
                     logoHit.set(left, top, left + iw, top + ih);
                     logoShown = true;
                 }
             }
-        } else if (title != null && title.length() > 0 && titleAlpha > 0) {
+        } else if (currentTitle() != null && currentTitle().length() > 0 && titleAlpha > 0) {
 
             float textX = showBack ? 72f * density : 16f * density;
             float limit = w - 16f * density;
@@ -810,8 +972,10 @@ public class GhostTitle extends View {
             Btn b = buttons.get(i);
             float bx = b.bounds.centerX();
             float by = btnCy;
-            if (b == pressed) {
+            if (b == pressed || (showFocus && keyPressed && focusTarget == targetOf(b))) {
                 drawSoft(c, pressPaint, bx, by, btnShadowR, btnShadowR);
+            } else if (showFocus && focusTarget == targetOf(b)) {
+                drawSoft(c, focusPaint, bx, by, btnShadowR, btnShadowR);
             }
             drawIcon(c, b, bx, by);
         }
@@ -825,6 +989,92 @@ public class GhostTitle extends View {
         }
 
         drawProgress(c, w);
+    }
+
+    private static final long SNOW_SEASON_CHECK_MS = 60L * 60L * 1000L;
+    private long snowSeasonCheckedAt = 0L;
+    private boolean snowSeasonOn = false;
+
+    private boolean snowSeason() {
+        long now = System.currentTimeMillis();
+        if (snowSeasonCheckedAt == 0L || now - snowSeasonCheckedAt >= SNOW_SEASON_CHECK_MS
+                || now < snowSeasonCheckedAt) {
+            snowSeasonCheckedAt = now;
+            int m = java.util.Calendar.getInstance().get(java.util.Calendar.MONTH);
+            snowSeasonOn = m == java.util.Calendar.NOVEMBER || m == java.util.Calendar.DECEMBER
+                    || m == java.util.Calendar.JANUARY || m == java.util.Calendar.FEBRUARY;
+        }
+        return snowSeasonOn;
+    }
+
+    private void respawnFlake(int i, int w, int h, boolean anywhere) {
+        Random r = snowRnd;
+        float depth = r.nextFloat();
+        boolean large = depth >= 0.5f;
+        snowCell[i] = large ? SNOW_SMALL + r.nextInt(SNOW_CELLS - SNOW_SMALL) : r.nextInt(SNOW_SMALL);
+        float scale = large ? 0.69f + 0.29f * (depth - 0.5f) * 2f : 0.68f + 0.25f * depth * 2f;
+        float base = 0.5f * (h * SNOW_SIZE_BY_HEIGHT + w * SNOW_SIZE_BY_WIDTH);
+        snowSize[i] = base * scale;
+        snowVy[i] = (14f + 20f * depth) * density / 1000f;
+        snowAmp[i] = (2f + 5f * r.nextFloat()) * density;
+        snowFreq[i] = (0.9f + 1.3f * r.nextFloat()) / 1000f;
+        snowPhase[i] = r.nextFloat() * 6.2831855f;
+        snowX[i] = r.nextFloat() * w;
+        snowY[i] = anywhere ? r.nextFloat() * h : -snowSize[i] * 0.5f;
+    }
+
+    private void drawSnow(Canvas c, int w, int h) {
+        if (w <= 0 || h <= 0) return;
+        if (snowBmp == null) {
+            try {
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inScaled = false;
+                snowBmp = BitmapFactory.decodeResource(getResources(), R.drawable.snow_sprites, o);
+            } catch (Throwable t) {
+                snowBmp = null;
+            }
+            if (snowBmp == null) {
+                snowBroken = true;
+                return;
+            }
+            snowReady = false;
+        }
+        if (!snowReady) {
+            int n = Math.round(w / density / 20f);
+            snowCount = Math.max(8, Math.min(SNOW_MAX, n));
+            for (int i = 0; i < snowCount; i++) respawnFlake(i, w, h, true);
+            snowLastMs = 0L;
+            snowReady = true;
+        }
+
+        long now = SystemClock.uptimeMillis();
+        long dt = snowLastMs == 0L ? SNOW_FRAME_MS : now - snowLastMs;
+        if (dt > SNOW_MAX_DT_MS) dt = SNOW_MAX_DT_MS;
+        if (snowPass || snowLastMs == 0L) snowLastMs = now;
+        else dt = 0L;
+
+        c.save();
+        c.clipRect(0f, 0f, w, h);
+        snowPaint.setAlpha((int) (255f * SNOW_ALPHA + 0.5f));
+        for (int i = 0; i < snowCount; i++) {
+            if (dt > 0L) {
+                snowY[i] += snowVy[i] * dt;
+                snowPhase[i] += snowFreq[i] * dt;
+                if (snowY[i] - snowSize[i] * 0.5f > h) respawnFlake(i, w, h, false);
+            }
+            float x = snowX[i] + snowAmp[i] * (float) Math.sin(snowPhase[i]);
+            float y = snowY[i];
+            float half = snowSize[i] * 0.5f;
+            snowSrc.set(snowCell[i] * SNOW_CELL, 0, (snowCell[i] + 1) * SNOW_CELL, SNOW_CELL);
+            snowDst.set(x - half, y - half, x + half, y + half);
+            c.drawBitmap(snowBmp, snowSrc, snowDst, snowPaint);
+        }
+        c.restore();
+
+        if (!snowTickPending) {
+            snowTickPending = true;
+            postDelayed(snowTick, SNOW_FRAME_MS);
+        }
     }
 
     private boolean ensureBlurBuffers(int w) {
@@ -872,7 +1122,8 @@ public class GhostTitle extends View {
             long now = SystemClock.uptimeMillis();
             long age = now - blurCaptureMs;
             boolean captured = false;
-            if (!blurValid || ((blurDirty || age >= BLUR_SAFETY_MS) && age >= blurIntervalMs)) {
+            long safety = snowPass ? BLUR_SAFETY_SNOW_MS : BLUR_SAFETY_MS;
+            if (!blurValid || ((blurDirty || age >= safety) && age >= blurIntervalMs)) {
                 blurDirty = false;
                 long t0 = SystemClock.uptimeMillis();
                 captureBlur(parent, w, h);
@@ -1026,11 +1277,14 @@ public class GhostTitle extends View {
             c.drawCircle(cx - 2f * d, cy - 2f * d, 6.5f * d, strokePaint);
             c.drawLine(cx + 2.7f * d, cy + 2.7f * d, cx + 8.5f * d, cy + 8.5f * d, strokePaint);
         } else if (b.kind == KIND_MENU) {
-            float half = 9f * d;
-            float gap = 6f * d;
-            c.drawLine(cx - half, cy - gap, cx + half, cy - gap, strokePaint);
-            c.drawLine(cx - half, cy, cx + half, cy, strokePaint);
-            c.drawLine(cx - half, cy + gap, cx + half, cy + gap, strokePaint);
+            float gap = 6.5f * d;
+            float radius = 1.9f * d;
+            Paint.Style oldStyle = strokePaint.getStyle();
+            strokePaint.setStyle(Paint.Style.FILL);
+            c.drawCircle(cx, cy - gap, radius, strokePaint);
+            c.drawCircle(cx, cy, radius, strokePaint);
+            c.drawCircle(cx, cy + gap, radius, strokePaint);
+            strokePaint.setStyle(oldStyle);
         }
     }
 
@@ -1041,7 +1295,6 @@ public class GhostTitle extends View {
     private boolean contains(Btn b, float x, float y, int slop) {
         Rect r = b.bounds;
         int bottom = (int) barBottom() + slopPx;
-        // touch area is at least 48dp wide even when the button is laid out narrower (44dp on small screens)
         int ex = Math.max(0, ((int) (48 * density) - r.width()) / 2);
         return x >= r.left - ex - slop && x < r.right + ex + slop && y >= r.top - slop && y < bottom + slop;
     }
@@ -1109,7 +1362,185 @@ public class GhostTitle extends View {
         }
     }
 
-    private void fire(Btn b) {
+    private static final int T_BACK = 0;
+    private static final int T_LOGO = 1;
+    private static final int T_SEARCH = 2;
+    private static final int T_MENU = 3;
+    private static final int T_COUNT = 4;
+
+    private int focusTarget = -1;
+    private boolean keyPressed = false;
+
+    private boolean hasAnyTarget() {
+        return showBack || showMenu || (showSearch && searchAction != null) || (logoAction != null);
+    }
+
+    private void syncFocusable() {
+        boolean want = hasAnyTarget();
+        if (want != isFocusable()) {
+            setFocusable(want);
+            setFocusableInTouchMode(false);
+        }
+        if (!want) focusTarget = -1;
+    }
+
+    private void validateFocusTarget() {
+        if (focusTarget < 0 || targetAvailable(focusTarget)) return;
+        int n = stepTarget(focusTarget, -1);
+        if (n < 0) n = stepTarget(focusTarget, 1);
+        if (n < 0) n = stepTarget(-1, 1);
+        focusTarget = n;
+        keyPressed = false;
+    }
+
+
+    private int targetOf(Btn b) {
+        if (b == backBtn) return T_BACK;
+        if (b == searchBtn) return T_SEARCH;
+        if (b == menuBtn) return T_MENU;
+        return -1;
+    }
+
+    private boolean targetAvailable(int t) {
+        ensureLayout();
+        switch (t) {
+            case T_BACK: return showBack;
+            case T_LOGO: return logoShown && logoAction != null;
+            case T_SEARCH: return showSearch && searchAction != null;
+            case T_MENU: return showMenu;
+            default: return false;
+        }
+    }
+
+    private int stepTarget(int from, int dir) {
+        for (int t = from + dir; t >= 0 && t < T_COUNT; t += dir) {
+            if (targetAvailable(t)) return t;
+        }
+        return -1;
+    }
+
+    private float targetCenterX(int t) {
+        switch (t) {
+            case T_BACK: return backBtn.bounds.centerX();
+            case T_LOGO: return logoHit.centerX();
+            case T_SEARCH: return searchBtn.bounds.centerX();
+            default: return menuBtn.bounds.centerX();
+        }
+    }
+
+    private boolean targetBounds(int t, Rect out) {
+        if (t < 0 || !targetAvailable(t)) return false;
+        int h = barPx;
+        switch (t) {
+            case T_BACK: out.set(backBtn.bounds.left, 0, backBtn.bounds.right, h); return true;
+            case T_SEARCH: out.set(searchBtn.bounds.left, 0, searchBtn.bounds.right, h); return true;
+            case T_MENU: out.set(menuBtn.bounds.left, 0, menuBtn.bounds.right, h); return true;
+            default:
+                out.set((int) logoHit.left, 0, (int) logoHit.right, h);
+                return true;
+        }
+    }
+
+    private int pickTarget(int direction, Rect from) {
+        int first = stepTarget(-1, 1);
+        if (first < 0) return -1;
+        int last = stepTarget(T_COUNT, -1);
+        if (direction == View.FOCUS_LEFT || direction == View.FOCUS_BACKWARD) return last;
+        if (direction == View.FOCUS_RIGHT || direction == View.FOCUS_FORWARD) return first;
+        if (from != null) {
+            float cx = from.centerX();
+            int best = first;
+            float bestD = Float.MAX_VALUE;
+            for (int t = 0; t < T_COUNT; t++) {
+                if (!targetAvailable(t)) continue;
+                float d = Math.abs(targetCenterX(t) - cx);
+                if (d < bestD) {
+                    bestD = d;
+                    best = t;
+                }
+            }
+            return best;
+        }
+        return first;
+    }
+
+    private void setFocusTarget(int t) {
+        if (t == focusTarget) return;
+        focusTarget = t;
+        keyPressed = false;
+        invalidate();
+    }
+
+    @Override
+    protected void onFocusChanged(boolean gainFocus, int direction, Rect previouslyFocusedRect) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect);
+        keyPressed = false;
+        focusTarget = gainFocus ? pickTarget(direction, previouslyFocusedRect) : -1;
+        invalidate();
+    }
+
+    @Override
+    public void getFocusedRect(Rect r) {
+        if (!(isFocused() && targetBounds(focusTarget, r))) super.getFocusedRect(r);
+    }
+
+    private static boolean isActivateKey(int keyCode) {
+        return keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
+                || keyCode == 160 || keyCode == 96;
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        validateFocusTarget();
+        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+            int n = stepTarget(focusTarget < 0 ? T_COUNT : focusTarget, -1);
+            if (n < 0) return focusTarget >= 0;
+            setFocusTarget(n);
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            int n = stepTarget(focusTarget < 0 ? -1 : focusTarget, 1);
+            if (n < 0) return focusTarget >= 0;
+            setFocusTarget(n);
+            return true;
+        }
+        if (isActivateKey(keyCode)) {
+            if (focusTarget >= 0 && event.getRepeatCount() == 0) {
+                keyPressed = true;
+                invalidate();
+            }
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
+    @Override
+    public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if (isActivateKey(keyCode)) {
+            boolean was = keyPressed;
+            keyPressed = false;
+            invalidate();
+            validateFocusTarget();
+            if (was && focusTarget >= 0) activateTarget(focusTarget);
+            return true;
+        }
+        return super.onKeyUp(keyCode, event);
+    }
+
+    private void activateTarget(int t) {
+        if (t == T_BACK) {
+            fire(backBtn);
+        } else if (t == T_SEARCH) {
+            fire(searchBtn);
+        } else if (t == T_MENU) {
+            fire(menuBtn);
+        } else if (t == T_LOGO && logoAction != null) {
+            playSoundEffect(SoundEffectConstants.CLICK);
+            logoAction.run();
+        }
+    }
+
+    void fire(Btn b) {
         if (b.id == ID_SEARCH && searchAction == null) return;
         playSoundEffect(SoundEffectConstants.CLICK);
         if (b.id == ID_BACK) {
@@ -1128,105 +1559,31 @@ public class GhostTitle extends View {
         activity.openOptionsMenu();
     }
 
-    // ---- Accessibility (TalkBack): expose the custom-drawn title bar buttons as virtual views ----
 
-    private static final int VID_BACK = 1;
-    private static final int VID_MENU = 2;
-    private static final int VID_SEARCH = 3;
-    private static final int VID_LOGO = 4;
+    static final int VID_BACK = 1;
+    static final int VID_MENU = 2;
+    static final int VID_SEARCH = 3;
+    static final int VID_LOGO = 4;
 
-    private Object a11yProvider;
-
-    @Override
-    public android.view.accessibility.AccessibilityNodeProvider getAccessibilityNodeProvider() {
-        if (android.os.Build.VERSION.SDK_INT < 16) return null;
-        if (a11yProvider == null) a11yProvider = new A11yProvider();
-        return (android.view.accessibility.AccessibilityNodeProvider) a11yProvider;
-    }
-
-    private Btn btnForVirtualId(int vid) {
+    Btn btnForVirtualId(int vid) {
         if (vid == VID_BACK) return backBtn;
         if (vid == VID_MENU) return menuBtn;
         if (vid == VID_SEARCH) return searchBtn;
         return null;
     }
 
-    private int virtualIdFor(Btn b) {
+    int virtualIdFor(Btn b) {
         if (b == backBtn) return VID_BACK;
         if (b == menuBtn) return VID_MENU;
         return VID_SEARCH;
     }
 
-    private CharSequence labelForVirtualId(int vid) {
+    CharSequence labelForVirtualId(int vid) {
         switch (vid) {
             case VID_BACK: return activity.getString(R.string.desc_back);
             case VID_MENU: return activity.getString(R.string.desc_menu);
             case VID_SEARCH: return activity.getString(R.string.desc_search);
             default: return activity.getString(R.string.desc_logo);
-        }
-    }
-
-    private final class A11yProvider extends android.view.accessibility.AccessibilityNodeProvider {
-        private final int[] loc = new int[2];
-        private final Rect r = new Rect();
-        private final Rect sr = new Rect();
-
-        @Override
-        public android.view.accessibility.AccessibilityNodeInfo createAccessibilityNodeInfo(int vid) {
-            android.view.accessibility.AccessibilityNodeInfo info;
-            getLocationOnScreen(loc);
-            if (vid == View.NO_ID) {
-                info = android.view.accessibility.AccessibilityNodeInfo.obtain(GhostTitle.this);
-                GhostTitle.super.onInitializeAccessibilityNodeInfo(info);
-                info.setContentDescription(title);
-                List<Btn> buttons = visibleButtons();
-                for (int i = 0; i < buttons.size(); i++) {
-                    info.addChild(GhostTitle.this, virtualIdFor(buttons.get(i)));
-                }
-                if (logoShown && logoAction != null) info.addChild(GhostTitle.this, VID_LOGO);
-                return info;
-            }
-            if (vid == VID_LOGO) {
-                if (!(logoShown && logoAction != null)) return null;
-                logoHit.round(r);
-                r.top = 0;
-                r.bottom = barPx;
-            } else {
-                Btn b = btnForVirtualId(vid);
-                if (b == null || !visibleButtons().contains(b)) return null;
-                if (b == searchBtn && searchAction == null) return null;
-                r.set(b.bounds);
-                r.bottom = barPx;
-            }
-            info = android.view.accessibility.AccessibilityNodeInfo.obtain(GhostTitle.this, vid);
-            info.setParent(GhostTitle.this);
-            info.setPackageName(activity.getPackageName());
-            info.setClassName("android.widget.Button");
-            info.setContentDescription(labelForVirtualId(vid));
-            info.setClickable(true);
-            info.setEnabled(true);
-            info.setVisibleToUser(true);
-            info.addAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK);
-            info.setBoundsInParent(r);
-            sr.set(r);
-            sr.offset(loc[0], loc[1]);
-            info.setBoundsInScreen(sr);
-            return info;
-        }
-
-        @Override
-        public boolean performAction(int vid, int action, android.os.Bundle args) {
-            if (vid == View.NO_ID) return performAccessibilityAction(action, args);
-            if (action != android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) return false;
-            if (vid == VID_LOGO) {
-                if (logoAction == null) return false;
-                logoAction.run();
-                return true;
-            }
-            Btn b = btnForVirtualId(vid);
-            if (b == null) return false;
-            fire(b);
-            return true;
         }
     }
 }

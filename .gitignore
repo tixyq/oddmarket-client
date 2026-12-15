@@ -1,5 +1,30 @@
+# === Build output (created by build.sh) ===
 build/
 out/
+base_apk/
+
+# === Compiled / packaged artifacts ===
 *.apk
+*.idsig
+*.apk.idsig
+*.dex
+*.jar
+classes.dex
+
+# === Generated signing key (recreated by build.sh via keytool) ===
+debug.keystore
+
+# === Python cache (tools/*.py) ===
 __pycache__/
 *.pyc
+*.pyo
+
+# === Local build toolchain (if vendored into the repo) ===
+toolchain/
+android-sdk/
+.android/
+android.jar
+
+# === Build scripts / helper tools ===
+build.sh
+tools/

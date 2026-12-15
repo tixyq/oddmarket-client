@@ -36,7 +36,10 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.ScrollView;
-import java.lang.reflect.Method;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.graphics.Path;
+import android.graphics.drawable.Drawable;
 import java.util.ArrayList;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -63,8 +66,23 @@ public class DetailsActivity extends Activity {
     private Button btnDownload;
 
     private volatile boolean destroyed = false;
+    private AlertDialog versionDialog;
     private boolean tabletLayout = false;
+    private boolean twoPane = false;
     private TextView sizeCell;
+    private int sizeSeq = 0;
+
+    private static final class VersionInfo {
+        String version = "";
+        String minAndroid = "";
+        int minApi = 0;
+        String url = "";
+    }
+
+    private final ArrayList<VersionInfo> versions = new ArrayList<VersionInfo>();
+    private VersionInfo selectedVersion = null;
+    private boolean userPickedVersion = false;
+    private TextView txtVersion;
     private static final int INFO_CELL_TEXT_MAX_DP = 90;
 
     private int btnState = STATE_INSTALL;
@@ -107,6 +125,7 @@ public class DetailsActivity extends Activity {
         }
     };
     private ViewGroup originalView;
+    private NoAutoScrollScrollView detailsScroll;
 
     private ArrayList<String> appScreenshots;
     private ArrayList<String> appIconList;
@@ -129,7 +148,7 @@ public class DetailsActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // Only one details screen can exist: a newer one closes the older one.
+        if (savedInstanceState != null) userPickedVersion = savedInstanceState.getBoolean(STATE_PICKED, false);
         SingleInstance.claim(this);
         GhostTitle.prepareWindow(this);
         setTitle(R.string.title_details);
@@ -170,12 +189,6 @@ public class DetailsActivity extends Activity {
     private static long lastOpenMs = 0L;
     private static String lastOpenPkg = null;
 
-    /**
-     * The only way screens should open the details page.
-     * - a double tap (or two quick triggers) for the same app opens it once;
-     * - if that app is already open, the existing page is brought to the front instead of a second copy;
-     * - a different app replaces the open page (the new instance closes the old one in onCreate).
-     */
     static void open(Context context, Intent intent) {
         String pkg = intent.getStringExtra("pkg");
         if (pkg == null) pkg = "";
@@ -207,6 +220,313 @@ public class DetailsActivity extends Activity {
         updateButtonState();
 
         btnDownload.requestFocus();
+
+        if (versions.isEmpty()) loadVersionsAsync();
+    }
+
+
+    private ArrayList<VersionInfo> parseVersions(JSONObject app) {
+        ArrayList<VersionInfo> out = new ArrayList<VersionInfo>();
+        JSONArray arr = app.optJSONArray("versions");
+        if (arr == null) return out;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject e = arr.optJSONObject(i);
+            if (e == null) continue;
+            VersionInfo v = new VersionInfo();
+            v.version = cleanString(e, "version");
+            v.minAndroid = cleanString(e, "min_android");
+            v.url = cleanString(e, "download_url");
+            int api = e.optInt("min_api", -1);
+            v.minApi = api >= 0 ? api : Utils.apiForAndroid(v.minAndroid);
+            out.add(v);
+        }
+        return out;
+    }
+
+    private static String cleanString(JSONObject o, String key) {
+        if (o.isNull(key)) return "";
+        return o.optString(key, "");
+    }
+
+    private void matchSelectedVersion() {
+        selectedVersion = null;
+        String cur = siteVersion == null ? "" : siteVersion;
+        for (int i = 0; i < versions.size(); i++) {
+            if (versions.get(i).version.equals(cur)) {
+                selectedVersion = versions.get(i);
+                return;
+            }
+        }
+    }
+
+    private void loadVersionsAsync() {
+        final String pkg = currentPkg;
+        if (pkg == null || pkg.length() == 0) return;
+        Utils.runBackground(new Runnable() {
+            public void run() {
+                ArrayList<VersionInfo> got = null;
+                try {
+                    String jsonStr = Utils.downloadString("http://lime.alwaysdata.net/?pkg=" + Uri.encode(pkg));
+                    JSONArray items = new JSONObject(jsonStr).optJSONArray("items");
+                    if (items != null && items.length() > 0) got = parseVersions(items.getJSONObject(0));
+                } catch (Exception e) {
+                }
+                final ArrayList<VersionInfo> result = got;
+                handler.post(new Runnable() {
+                    public void run() {
+                        if (destroyed || isFinishing() || result == null || result.isEmpty()) return;
+                        versions.clear();
+                        versions.addAll(result);
+                        matchSelectedVersion();
+                        refreshVersionLabel();
+                        updateButtonState();
+                    }
+                });
+            }
+        });
+    }
+
+    private boolean isCompatible(VersionInfo v) {
+        return v == null || v.minApi <= android.os.Build.VERSION.SDK_INT;
+    }
+
+    private ArrayList<VersionInfo> pickableVersions() {
+        ArrayList<VersionInfo> out = new ArrayList<VersionInfo>();
+        for (int i = 0; i < versions.size(); i++) {
+            VersionInfo v = versions.get(i);
+            if (isCompatible(v)) out.add(v);
+        }
+        return out;
+    }
+
+    private boolean canPickVersion() {
+        ArrayList<VersionInfo> list = pickableVersions();
+        if (list.size() >= 2) return true;
+        return list.size() == 1 && list.get(0) != selectedVersion;
+    }
+
+    private boolean selectedCompatible() {
+        return isCompatible(selectedVersion);
+    }
+
+    private static final class ArrowDrawable extends Drawable {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private final int w;
+        private final int h;
+
+        ArrowDrawable(int color, int w, int h) {
+            this.w = w;
+            this.h = h;
+            p.setColor(color);
+            p.setStyle(Paint.Style.FILL);
+            setBounds(0, 0, w, h);
+        }
+
+        @Override
+        public void draw(Canvas c) {
+            Rect b = getBounds();
+            path.reset();
+            path.moveTo(b.left, b.top);
+            path.lineTo(b.right, b.top);
+            path.lineTo((b.left + b.right) / 2f, b.bottom);
+            path.close();
+            c.drawPath(path, p);
+        }
+
+        @Override
+        public int getIntrinsicWidth() {
+            return w;
+        }
+
+        @Override
+        public int getIntrinsicHeight() {
+            return h;
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            p.setAlpha(alpha);
+        }
+
+        @Override
+        public void setColorFilter(android.graphics.ColorFilter cf) {
+            p.setColorFilter(cf);
+        }
+
+        @Override
+        public int getOpacity() {
+            return android.graphics.PixelFormat.TRANSLUCENT;
+        }
+    }
+
+    private static int blendColor(int fg, int bg, float a) {
+        int r = Math.round(android.graphics.Color.red(fg) * a + android.graphics.Color.red(bg) * (1f - a));
+        int g = Math.round(android.graphics.Color.green(fg) * a + android.graphics.Color.green(bg) * (1f - a));
+        int b = Math.round(android.graphics.Color.blue(fg) * a + android.graphics.Color.blue(bg) * (1f - a));
+        return android.graphics.Color.rgb(r, g, b);
+    }
+
+    private android.graphics.drawable.GradientDrawable versionShape(int fill, int radiusPx, int strokePx, int strokeColor) {
+        android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+        d.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        d.setColor(fill);
+        d.setCornerRadius(radiusPx);
+        if (strokePx > 0) d.setStroke(strokePx, strokeColor);
+        return d;
+    }
+
+    private static final int VERSION_PAD_DP = 0;
+
+    private int versionRestColor() {
+        int surface = Theme.tabRowBackground();
+        int accent = Theme.linkColor();
+        return blendColor(accent, surface, Theme.isDark() ? 0.16f : 0.10f);
+    }
+
+    private Drawable versionLabelBackground() {
+        return versionShape(versionRestColor(), 0, 0, 0);
+    }
+
+    private Drawable versionButtonBackground() {
+        int surface = Theme.tabRowBackground();
+        int accent = Theme.linkColor();
+        int rest = versionRestColor();
+        int pressed = blendColor(accent, surface, Theme.isDark() ? 0.30f : 0.22f);
+        android.graphics.drawable.StateListDrawable sel = new android.graphics.drawable.StateListDrawable();
+        sel.addState(new int[]{android.R.attr.state_pressed}, versionShape(pressed, 0, 0, 0));
+        sel.addState(new int[]{android.R.attr.state_focused},
+                versionShape(rest, 0, Theme.dpToPx(this, 2), accent));
+        sel.addState(new int[]{}, versionShape(rest, 0, 0, 0));
+        return sel;
+    }
+
+    private void applyVersionBox(boolean withPill) {
+        int pad = withPill ? Theme.dpToPx(this, VERSION_PAD_DP) : 0;
+        txtVersion.setPadding(pad, pad, pad, pad);
+        txtVersion.setIncludeFontPadding(false);
+        txtVersion.setGravity(android.view.Gravity.LEFT | android.view.Gravity.CENTER_VERTICAL);
+        txtVersion.setSingleLine(true);
+        txtVersion.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        txtVersion.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14);
+        txtVersion.setTypeface(Theme.regularFont());
+        ViewGroup.LayoutParams lp = txtVersion.getLayoutParams();
+        if (lp instanceof LinearLayout.LayoutParams) {
+            LinearLayout.LayoutParams l = (LinearLayout.LayoutParams) lp;
+            l.setMargins(0, Theme.dpToPx(this, 2), 0, Theme.dpToPx(this, 2));
+            txtVersion.setLayoutParams(l);
+        }
+        if (txtVersion.getParent() instanceof ViewGroup) {
+            ((ViewGroup) txtVersion.getParent()).setClipChildren(false);
+        }
+    }
+
+    private void showVersionPlain(String v) {
+        applyVersionBox(true);
+        txtVersion.setBackgroundDrawable(versionLabelBackground());
+        txtVersion.setText(v);
+        txtVersion.setTextColor(Theme.textSecondary());
+        txtVersion.setCompoundDrawables(null, null, null, null);
+        txtVersion.setOnClickListener(null);
+        txtVersion.setClickable(false);
+        txtVersion.setFocusable(false);
+        txtVersion.setContentDescription(null);
+        txtVersion.setVisibility(v.length() == 0 ? View.GONE : View.VISIBLE);
+    }
+
+    private void showVersionButton(String v) {
+        applyVersionBox(true);
+        txtVersion.setVisibility(View.VISIBLE);
+        txtVersion.setBackgroundDrawable(versionButtonBackground());
+        txtVersion.setText(v);
+        txtVersion.setTextColor(Theme.textSecondary());
+        txtVersion.setCompoundDrawables(null, null,
+                new ArrowDrawable(Theme.textSecondary(), Theme.dpToPx(this, 9), Theme.dpToPx(this, 5)), null);
+        txtVersion.setCompoundDrawablePadding(Theme.dpToPx(this, 6));
+        txtVersion.setContentDescription(getString(R.string.desc_version_picker, v));
+        txtVersion.setClickable(true);
+        txtVersion.setFocusable(true);
+        txtVersion.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View view) {
+                showVersionPicker();
+            }
+        });
+        TouchExpander.expand(txtVersion);
+    }
+
+    private void refreshVersionLabel() {
+        if (txtVersion == null) return;
+        String v = siteVersion == null ? "" : siteVersion;
+        if (!canPickVersion() || v.length() == 0) {
+            showVersionPlain(v);
+        } else {
+            showVersionButton(v);
+        }
+    }
+
+    private void showVersionPicker() {
+        if (isFinishing() || destroyed || !canPickVersion()) return;
+        final ArrayList<VersionInfo> items = pickableVersions();
+        CharSequence[] titles = new CharSequence[items.size()];
+        for (int i = 0; i < titles.length; i++) {
+            VersionInfo v = items.get(i);
+            String title = v.version.length() > 0 ? v.version : getString(R.string.unknown);
+            if (v == selectedVersion) {
+                title = title + " (" + getString(R.string.version_current) + ")";
+            }
+            String sub = androidLabel(v.minAndroid);
+            if (sub.length() > 0) title = title + " " + sub;
+            titles[i] = title;
+        }
+        AlertDialog.Builder b = PopupMenuCompat.newBuilder(this);
+        b.setTitle(R.string.version_pick_title);
+        b.setItems(titles, new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface dialog, int which) {
+                dialog.dismiss();
+                if (which >= 0 && which < items.size()) selectVersion(items.get(which));
+            }
+        });
+        if (versionDialog != null) {
+            try { versionDialog.dismiss(); } catch (Exception e) { }
+        }
+        AlertDialog dialog = b.create();
+        dialog.setCanceledOnTouchOutside(true);
+        versionDialog = dialog;
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            public void onDismiss(DialogInterface d) {
+                if (versionDialog == d) versionDialog = null;
+            }
+        });
+        dialog.show();
+    }
+
+    private String androidLabel(String minAndroid) {
+        String m = minAndroid == null ? "" : minAndroid.trim();
+        if (m.length() == 0) return "";
+        if (m.matches("[0-9.]+")) m += "+";
+        return getString(R.string.info_android) + " " + m;
+    }
+
+    private void selectVersion(VersionInfo v) {
+        if (v == null) return;
+        selectedVersion = v;
+        userPickedVersion = true;
+        siteVersion = v.version;
+        downloadUrl = v.url;
+
+        Intent intent = getIntent();
+        intent.putExtra("version", v.version);
+        intent.putExtra("min_android", v.minAndroid);
+        intent.putExtra("download_url", v.url);
+
+        refreshVersionLabel();
+        buildInfoStrip(intent);
+        updateButtonState();
+    }
+
+    private void setDownloadEnabled(boolean enabled) {
+        btnDownload.setEnabled(enabled);
+        btnDownload.setTextColor(enabled ? Theme.textPrimary() : Theme.textHint());
     }
 
     private void showPageStatus(int textResId, int iconResId) {
@@ -280,30 +600,49 @@ public class DetailsActivity extends Activity {
         }
         intent.putStringArrayListExtra("screenshots", shots);
         intent.putExtra(EXTRA_FETCH, false);
+
+        versions.clear();
+        versions.addAll(parseVersions(obj));
+        if (versions.isEmpty()) {
+            VersionInfo only = new VersionInfo();
+            only.version = obj.isNull("version") ? "" : obj.optString("version", "");
+            only.minAndroid = obj.isNull("min_android") ? "" : obj.optString("min_android", "");
+            only.url = obj.isNull("download_url") ? "" : obj.optString("download_url", "");
+            only.minApi = Utils.apiForAndroid(only.minAndroid);
+            versions.add(only);
+        }
     }
 
     private void buildLayout() {
         rootLayout = new FrameLayout(this);
         rootLayout.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.FILL_PARENT));
 
-        View originalContentView = LayoutInflater.from(this).inflate(R.layout.details, null);
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        twoPane = dm.widthPixels / dm.density >= 600f;
+
+        View originalContentView = LayoutInflater.from(this).inflate(
+                twoPane ? R.layout.details_two_pane : R.layout.details, null);
         originalView = (ViewGroup) originalContentView;
         originalContentView.setBackgroundColor(Theme.windowBackground());
+        View paneSlit = originalContentView.findViewById(R.id.details_pane_divider);
+        if (paneSlit != null) paneSlit.setBackgroundColor(Theme.windowBackground());
 
         View headerContainer = originalContentView.findViewById(R.id.details_header_container);
         if (headerContainer != null) {
             headerContainer.setBackgroundColor(Theme.tabRowBackground());
         }
 
-        ScrollView scrollView = new NoAutoScrollScrollView(this);
+        detailsScroll = new NoAutoScrollScrollView(this);
+        ScrollView scrollView = detailsScroll;
         scrollView.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.FILL_PARENT));
         scrollView.setBackgroundColor(Theme.tabRowBackground());
         scrollView.setFillViewport(true);
 
-        try {
-            java.lang.reflect.Method m = android.view.View.class.getMethod("setScrollbarFadingEnabled", boolean.class);
-            m.invoke(scrollView, false);
-        } catch (Exception e) {
+        if (android.os.Build.VERSION.SDK_INT >= 5) {
+            try {
+                Api5.setScrollbarFadingEnabled(scrollView, false);
+            } catch (Throwable e) {
+            }
         }
 
         scrollView.setVerticalScrollBarEnabled(true);
@@ -322,6 +661,11 @@ public class DetailsActivity extends Activity {
         overlayGallery.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.FILL_PARENT));
         overlayGallery.setSpacing(20);
         overlayGallery.setUnselectedAlpha(1.0f);
+        overlayGallery.setId(Utils.generateViewId());
+        overlayGallery.setNextFocusUpId(overlayGallery.getId());
+        overlayGallery.setNextFocusDownId(overlayGallery.getId());
+        overlayGallery.setNextFocusLeftId(overlayGallery.getId());
+        overlayGallery.setNextFocusRightId(overlayGallery.getId());
 
         overlayGallery.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override
@@ -347,13 +691,13 @@ public class DetailsActivity extends Activity {
         int screenHeightPx = getResources().getDisplayMetrics().heightPixels;
         float screenWidthDp = screenWidthPx / scale;
 
-        if (screenWidthPx > screenHeightPx || screenWidthDp > 500) {
+        if (twoPane || screenWidthPx > screenHeightPx || screenWidthDp > 500) {
             tabletLayout = true;
             headerContainer.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams leftParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
             leftColumn.setLayoutParams(leftParams);
 
-            int rowWidthPx = (int) (150 * scale + 0.5f);
+            int rowWidthPx = (int) ((twoPane ? 180 : 150) * scale + 0.5f);
             LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(rowWidthPx, ViewGroup.LayoutParams.WRAP_CONTENT);
             rowParams.setMargins((int)(15 * scale + 0.5f), 0, 0, 0);
             actionRow.setLayoutParams(rowParams);
@@ -377,27 +721,32 @@ public class DetailsActivity extends Activity {
         LinearLayout root = (LinearLayout) headerContainer.getParent();
         ((ViewGroup) leftColumn).removeView(infoScroll);
         infoScroll.setBackgroundColor(Theme.tabRowBackground());
-        infoScroll.setPadding(Theme.dpToPx(this, 12), Theme.dpToPx(this, 4),
-                Theme.dpToPx(this, 12), Theme.dpToPx(this, 8));
-        root.addView(infoScroll, root.indexOfChild(headerContainer) + 1,
+        infoScroll.setPadding(Theme.dpToPx(this, 12), Theme.dpToPx(this, 8),
+                Theme.dpToPx(this, 12), Theme.dpToPx(this, 12));
+        int at = root.indexOfChild(headerContainer) + 1;
+        root.addView(infoScroll, at,
                 new LinearLayout.LayoutParams(ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
     private void bindIntentData() {
         ImageView imgIcon = (ImageView) findViewById(R.id.details_icon);
         TextView txtName = (TextView) findViewById(R.id.details_name);
-        TextView txtVer = (TextView) findViewById(R.id.details_version);
+        txtVersion = (TextView) findViewById(R.id.details_version);
         TextView txtDesc = (TextView) findViewById(R.id.details_desc);
 
         txtName.setTextColor(Theme.textPrimary());
-        txtVer.setTextColor(Theme.textSecondary());
         txtDesc.setTextColor(Theme.textPrimary());
 
         Utils.setTextColorById(this, R.id.details_caption_screenshots, Theme.textSecondary());
         Utils.setTextColorById(this, R.id.details_caption_description, Theme.textSecondary());
 
         View screenshotsScroll = findViewById(R.id.details_screenshots_scroll);
-        if (screenshotsScroll != null) screenshotsScroll.setBackgroundColor(Theme.tabRowBackground());
+        if (screenshotsScroll != null) {
+            screenshotsScroll.setBackgroundColor(Theme.tabRowBackground());
+            if (screenshotsScroll instanceof EdgeFadeScrollView) {
+                ((EdgeFadeScrollView) screenshotsScroll).setFadeColor(Theme.tabRowBackground());
+            }
+        }
 
         View descBlock = findViewById(R.id.details_desc_block);
         if (descBlock != null) descBlock.setBackgroundColor(Theme.tabRowBackground());
@@ -415,10 +764,13 @@ public class DetailsActivity extends Activity {
 
         appName = intent.getStringExtra("name");
         txtName.setText(appName);
+        if (ghostTitle != null) ghostTitle.setAltTitle(appName, txtName);
         imgIcon.setContentDescription(getString(R.string.desc_app_icon_format, appName == null ? "" : appName));
 
         siteVersion = intent.getStringExtra("version");
-        txtVer.setText(siteVersion);
+        if (siteVersion == null) siteVersion = "";
+        matchSelectedVersion();
+        refreshVersionLabel();
 
         String description = intent.getStringExtra("description");
         if (description != null) {
@@ -469,9 +821,12 @@ public class DetailsActivity extends Activity {
         t.setTextColor(Theme.textPrimary());
         t.setGravity(android.view.Gravity.CENTER);
         t.setFocusable(false);
-        int pad = Theme.dpToPx(this, 16);
+        int pad = Theme.dpToPx(this, tabletLayout ? 24 : 16);
         t.setPadding(pad, 0, pad, 0);
-        if (tabletLayout) t.setSingleLine(true);
+        if (tabletLayout) {
+            t.setSingleLine(true);
+            t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        }
         Theme.applyFont(t);
         return t;
     }
@@ -493,10 +848,17 @@ public class DetailsActivity extends Activity {
         }
         row.addView(cell, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                tabletLayout ? 0.0f : 1.0f));
+                1.0f));
     }
 
+    private boolean sizeShown = false;
+    private long sizeResult = -1L;
+
     private void buildInfoStrip(Intent intent) {
+        buildInfoStrip(intent, true);
+    }
+
+    private void buildInfoStrip(Intent intent, boolean fetchSize) {
         LinearLayout row = (LinearLayout) findViewById(R.id.details_info_row);
         if (row == null) return;
         row.removeAllViews();
@@ -532,21 +894,27 @@ public class DetailsActivity extends Activity {
             addInfoCell(row, t, any);
         }
 
-        loadSizeAsync();
+        if (fetchSize) {
+            loadSizeAsync();
+        } else if (sizeShown) {
+            showSize(sizeResult);
+        }
     }
 
     private void loadSizeAsync() {
         if (downloadUrl == null || downloadUrl.length() == 0) {
+            sizeSeq++;
             showSize(-1L);
             return;
         }
         final String url = MainActivity.fixApkUrl(this, downloadUrl);
+        final int seq = ++sizeSeq;
         Utils.runBackground(new Runnable() {
             public void run() {
                 final long n = AppSize.fetch(url);
                 handler.post(new Runnable() {
                     public void run() {
-                        if (!destroyed) showSize(n);
+                        if (!destroyed && seq == sizeSeq) showSize(n);
                     }
                 });
             }
@@ -554,6 +922,8 @@ public class DetailsActivity extends Activity {
     }
 
     private void showSize(long bytes) {
+        sizeShown = true;
+        sizeResult = bytes;
         if (sizeCell == null) return;
         if (bytes <= 0L) {
             sizeCell.setText(R.string.info_unknown);
@@ -566,15 +936,8 @@ public class DetailsActivity extends Activity {
     private void flattenButton(View button) {
         if (android.os.Build.VERSION.SDK_INT >= 21) {
             try {
-                Class<?> stateListAnimatorClass = Class.forName("android.animation.StateListAnimator");
-                Method setStateListAnimatorMethod = View.class.getMethod("setStateListAnimator", stateListAnimatorClass);
-                setStateListAnimatorMethod.invoke(button, new Object[]{ null });
-            } catch (Exception e) {
-            }
-            try {
-                Method setElevationMethod = View.class.getMethod("setElevation", float.class);
-                setElevationMethod.invoke(button, 0f);
-            } catch (Exception e) {
+                Api21.flatten(button);
+            } catch (Throwable e) {
             }
         }
     }
@@ -588,6 +951,7 @@ public class DetailsActivity extends Activity {
                 } else if (btnState == STATE_OPEN) {
                     openInstalledApp();
                 } else {
+                    if (!selectedCompatible()) return;
                     if (downloadUrl != null && downloadUrl.length() > 0) {
                         boolean isLegacy = MainActivity.isLegacyDownloadActive(DetailsActivity.this);
                         if (isLegacy) {
@@ -635,7 +999,9 @@ public class DetailsActivity extends Activity {
         LinearLayout screenshotsContainer = (LinearLayout) findViewById(R.id.details_screenshots_container);
         View screenshotsCaption = findViewById(R.id.details_caption_screenshots);
 
-        if (appScreenshots == null || appScreenshots.size() == 0) {
+        boolean hasShots = appScreenshots != null && appScreenshots.size() > 0;
+
+        if (!hasShots) {
             return;
         }
 
@@ -654,7 +1020,7 @@ public class DetailsActivity extends Activity {
         for (int i = 0; i < appScreenshots.size(); i++) {
             final String url = appScreenshots.get(i);
             final int index = i;
-            ImageView img = new ImageView(this);
+            ImageView img = new FocusImageView(this);
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, heightPx);
             lp.setMargins(0, 0, marginPx, 0);
@@ -694,13 +1060,17 @@ public class DetailsActivity extends Activity {
 
     private void buildReviewsWebView() {
         if (!Utils.isValidPackageName(currentPkg)) {
+            reviewsUnavailable = true;
+            syncReviewsPane();
             return;
         }
 
         final FrameLayout container = (FrameLayout) findViewById(R.id.details_reviews_container);
         if (container == null) return;
         reviewsDead = false;
+        reviewsUnavailable = false;
         container.setVisibility(android.view.View.GONE);
+        syncReviewsPane();
 
         if (!AccountManager.isAccountSystemReachable(this)) {
 
@@ -717,6 +1087,8 @@ public class DetailsActivity extends Activity {
                         buildReviewsWebView();
                     } else {
                         container.setVisibility(View.GONE);
+                        reviewsUnavailable = true;
+                        syncReviewsPane();
                     }
                 }
             });
@@ -725,8 +1097,10 @@ public class DetailsActivity extends Activity {
 
         CookieHelper.prepare(this);
         reviewsWebView = new WebView(this);
-        reviewsWebView.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        FrameLayout.LayoutParams webParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (twoPane) webParams.topMargin = -Theme.dpToPx(this, REVIEWS_TOP_PULL_DP);
+        reviewsWebView.setLayoutParams(webParams);
         Utils.configureWebView(reviewsWebView);
         reviewsWebView.setBackgroundColor(Theme.windowBackground());
         CookieHelper.enableCookiesForWebView(reviewsWebView);
@@ -737,12 +1111,14 @@ public class DetailsActivity extends Activity {
                 @Override
                 public void onPageFinished(WebView view, String url) {
                     super.onPageFinished(view, url);
+                    WebSelectBridge.install(view);
                     CookieHelper.flush();
                     cancelReviewsTimeout();
                     setReviewsSpinner(false);
                     if (!reviewsDead) {
                         container.setVisibility(View.VISIBLE);
                     }
+                    syncReviewsPane();
                 }
 
                 @Override
@@ -754,38 +1130,35 @@ public class DetailsActivity extends Activity {
                 protected void onMainFrameHttpError() {
                     hideReviewsBlock(container);
                 }
-
-                @Override
-                public void onReceivedSslError(WebView view, android.webkit.SslErrorHandler handler, android.net.http.SslError error) {
-                    handler.proceed();
-                }
             };
         } else {
             client = new WebViewClient() {
                 @Override
                 public void onPageFinished(WebView view, String url) {
                     super.onPageFinished(view, url);
+                    WebSelectBridge.install(view);
                     CookieHelper.flush();
                     cancelReviewsTimeout();
                     setReviewsSpinner(false);
                     if (!reviewsDead) {
                         container.setVisibility(View.VISIBLE);
                     }
+                    syncReviewsPane();
                 }
 
                 @Override
                 public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
                     hideReviewsBlock(container);
                 }
-
-                public void onReceivedSslError(WebView view, android.webkit.SslErrorHandler handler, android.net.http.SslError error) {
-                    handler.proceed();
-                }
             };
         }
-        reviewsWebView.setWebViewClient(client);
+        reviewsWebView.setWebViewClient(Utils.trustSsl(client));
 
         reviewsWebView.setWebChromeClient(new WebChromeClient());
+        try {
+            reviewsWebView.addJavascriptInterface(new WebSelectBridge(this, reviewsWebView), WebSelectBridge.NAME);
+        } catch (Exception e) {
+        }
 
         container.addView(reviewsWebView);
         setReviewsSpinner(true);
@@ -802,12 +1175,120 @@ public class DetailsActivity extends Activity {
     }
 
     private boolean reviewsDead = false;
+    private boolean reviewsUnavailable = false;
+    private boolean descOnRight = false;
+    private static final int REVIEWS_TOP_PULL_DP = 14;
 
     private void setReviewsSpinner(boolean on) {
         ReviewsSpinner spinner = (ReviewsSpinner) findViewById(R.id.details_reviews_spinner);
         if (spinner == null) return;
         if (on) spinner.setAlphaSource(ghostTitle);
         spinner.setVisibility(on ? View.VISIBLE : View.GONE);
+        syncReviewsPane();
+    }
+
+    private void syncReviewsPane() {
+        View pane = findViewById(R.id.details_pane_right);
+        if (pane == null) return;
+        View container = findViewById(R.id.details_reviews_container);
+        View spinner = findViewById(R.id.details_reviews_spinner);
+        boolean show = !reviewsDead
+                && ((container != null && container.getVisibility() == View.VISIBLE)
+                || (spinner != null && spinner.getVisibility() == View.VISIBLE));
+        boolean hasShots = appScreenshots != null && appScreenshots.size() > 0;
+        boolean wantDescRight = !show && (reviewsDead || reviewsUnavailable);
+        moveDescription(wantDescRight);
+        setSplitMode(wantDescRight && !hasShots);
+        int vis = (show || descOnRight) ? View.VISIBLE : View.GONE;
+        if (pane.getVisibility() != vis) pane.setVisibility(vis);
+        View divider = findViewById(R.id.details_pane_divider);
+        if (divider != null && divider.getVisibility() != vis) divider.setVisibility(vis);
+    }
+
+    private boolean splitMode = false;
+
+    private void setSplitMode(boolean on) {
+        if (on == splitMode || !twoPane) return;
+        LinearLayout header = (LinearLayout) findViewById(R.id.details_header_container);
+        View leftColumnV = findViewById(R.id.details_left_column);
+        View actionRow = findViewById(R.id.details_action_row);
+        View infoScroll = findViewById(R.id.details_info_scroll);
+        View paneLeft = findViewById(R.id.details_pane_left);
+        if (header == null || !(leftColumnV instanceof LinearLayout) || actionRow == null
+                || infoScroll == null || !(paneLeft instanceof ViewGroup)) return;
+        LinearLayout leftColumn = (LinearLayout) leftColumnV;
+        ViewGroup pane = (ViewGroup) paneLeft;
+        float scale = getResources().getDisplayMetrics().density;
+        ViewGroup rootCol = on ? (ViewGroup) header.getParent() : null;
+        if (!on) {
+            View body = findViewById(R.id.details_two_pane_body);
+            if (body == null || !(body.getParent() instanceof ViewGroup)) return;
+            rootCol = (ViewGroup) body.getParent();
+        }
+        if (rootCol == null) return;
+
+        if (infoScroll.getParent() instanceof ViewGroup) ((ViewGroup) infoScroll.getParent()).removeView(infoScroll);
+        if (header.getParent() instanceof ViewGroup) ((ViewGroup) header.getParent()).removeView(header);
+
+        if (on) {
+            header.setOrientation(LinearLayout.VERTICAL);
+            header.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            leftColumn.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0.0f));
+            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rowParams.setMargins(0, (int) (12 * scale + 0.5f), 0, 0);
+            actionRow.setLayoutParams(rowParams);
+            infoScroll.setBackgroundDrawable(null);
+            infoScroll.setPadding(0, 0, 0, 0);
+            LinearLayout.LayoutParams infoParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            infoParams.setMargins(0, (int) (12 * scale + 0.5f), 0, 0);
+            leftColumn.addView(infoScroll, infoParams);
+            pane.addView(header, 0);
+            tabletLayout = false;
+        } else {
+            header.setOrientation(LinearLayout.HORIZONTAL);
+            header.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            leftColumn.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                    (int) (180 * scale + 0.5f), ViewGroup.LayoutParams.WRAP_CONTENT);
+            rowParams.setMargins((int) (15 * scale + 0.5f), 0, 0, 0);
+            actionRow.setLayoutParams(rowParams);
+            infoScroll.setBackgroundColor(Theme.tabRowBackground());
+            infoScroll.setPadding(Theme.dpToPx(this, 12), Theme.dpToPx(this, 8),
+                    Theme.dpToPx(this, 12), Theme.dpToPx(this, 12));
+            rootCol.addView(header, 0);
+            rootCol.addView(infoScroll, 1,
+                    new LinearLayout.LayoutParams(ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            tabletLayout = true;
+        }
+        splitMode = on;
+        buildInfoStrip(getIntent(), false);
+    }
+
+    private void moveDescription(boolean toRight) {
+        if (toRight == descOnRight) return;
+        View caption = findViewById(R.id.details_caption_description);
+        View block = findViewById(R.id.details_desc_block);
+        View left = findViewById(R.id.details_pane_left);
+        View right = findViewById(R.id.details_pane_right);
+        if (caption == null || block == null
+                || !(left instanceof ViewGroup) || !(right instanceof ViewGroup)) return;
+        ViewGroup from = (ViewGroup) (toRight ? left : right);
+        ViewGroup to = (ViewGroup) (toRight ? right : left);
+        from.removeView(caption);
+        from.removeView(block);
+        if (toRight) {
+            to.addView(caption, 0);
+            to.addView(block, 1);
+        } else {
+            to.addView(caption);
+            to.addView(block);
+        }
+        descOnRight = toRight;
     }
 
     private void hideReviewsBlock(android.view.View container) {
@@ -815,6 +1296,7 @@ public class DetailsActivity extends Activity {
         setReviewsSpinner(false);
         cancelReviewsTimeout();
         container.setVisibility(View.GONE);
+        syncReviewsPane();
     }
 
     private void cancelReviewsTimeout() {
@@ -1055,10 +1537,15 @@ public class DetailsActivity extends Activity {
     private void finishClose() {
         closing = false;
         handler.removeCallbacks(swapToFullRunnable);
+        int viewed = overlayGallery != null ? overlayGallery.getSelectedItemPosition() : -1;
+        ArrayList<View> sources = overlaySources;
         resetOverlayState();
         if (overlayLayout != null) overlayLayout.setVisibility(View.GONE);
         if (originalView != null) {
             originalView.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        }
+        if (sources != null && viewed >= 0 && viewed < sources.size() && !sources.get(viewed).isInTouchMode()) {
+            sources.get(viewed).requestFocus();
         }
     }
 
@@ -1331,6 +1818,14 @@ public class DetailsActivity extends Activity {
         downloadUi.start();
     }
 
+    private static final String STATE_PICKED = "picked_version";
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putBoolean(STATE_PICKED, userPickedVersion);
+    }
+
     @Override
     protected void onPause() {
         if (downloadUi != null) downloadUi.stop();
@@ -1342,7 +1837,11 @@ public class DetailsActivity extends Activity {
         super.onDestroy();
         SingleInstance.release(this);
         destroyed = true;
-        handler.removeCallbacks(swapToFullRunnable);
+        if (versionDialog != null) {
+            try { versionDialog.dismiss(); } catch (Exception e) { }
+            versionDialog = null;
+        }
+        handler.removeCallbacksAndMessages(null);
         if (zoomView != null) zoomView.stop();
         MainActivity.clearFullCache();
         if (pendingReviewsAccountCheck != null) {
@@ -1374,12 +1873,14 @@ public class DetailsActivity extends Activity {
 
         if (isDownloadingThisApp()) {
             btnDownload.setText(R.string.btn_cancel);
+            setDownloadEnabled(true);
             return;
         }
 
         if (currentPkg == null || currentPkg.length() == 0) {
             btnState = STATE_INSTALL;
             btnDownload.setText(isLegacy ? R.string.btn_state_download : R.string.btn_state_install);
+            setDownloadEnabled(selectedCompatible());
             return;
         }
 
@@ -1390,6 +1891,9 @@ public class DetailsActivity extends Activity {
             if (Utils.isVersionOlder(installedVersion, siteVersion)) {
                 btnState = STATE_UPDATE;
                 btnDownload.setText(isLegacy ? R.string.btn_state_download : R.string.btn_state_update);
+            } else if (userPickedVersion && Utils.isVersionOlder(siteVersion, installedVersion)) {
+                btnState = STATE_INSTALL;
+                btnDownload.setText(isLegacy ? R.string.btn_state_download : R.string.btn_state_install);
             } else {
                 btnState = STATE_OPEN;
                 btnDownload.setText(R.string.btn_state_open);
@@ -1398,6 +1902,7 @@ public class DetailsActivity extends Activity {
             btnState = STATE_INSTALL;
             btnDownload.setText(isLegacy ? R.string.btn_state_download : R.string.btn_state_install);
         }
+        setDownloadEnabled(btnState == STATE_OPEN || selectedCompatible());
     }
 
     private boolean isDownloadingThisApp() {
@@ -1424,7 +1929,7 @@ public class DetailsActivity extends Activity {
         MenuItem itemOpen = menu.findItem(MENU_ID_OPEN);
         if (itemOpen != null) {
 
-            itemOpen.setVisible(btnState == STATE_UPDATE && isCurrentPackageInstalled());
+            itemOpen.setVisible(btnState != STATE_OPEN && isCurrentPackageInstalled());
         }
         MenuItem itemUninstall = menu.findItem(MENU_ID_UNINSTALL);
         if (itemUninstall != null) {
@@ -1521,18 +2026,14 @@ public class DetailsActivity extends Activity {
 
         if (android.os.Build.VERSION.SDK_INT >= 23) {
             try {
-                Method checkMethod = Context.class.getMethod("checkSelfPermission", String.class);
-                int result = (Integer) checkMethod.invoke(this, "android.permission.WRITE_EXTERNAL_STORAGE");
-
-                if (result != PackageManager.PERMISSION_GRANTED) {
+                if (!Api23.isGranted(this, "android.permission.WRITE_EXTERNAL_STORAGE")) {
                     pendingApkUrl = apkUrl;
                     pendingAppName = appName;
 
-                    Method requestMethod = Activity.class.getMethod("requestPermissions", String[].class, int.class);
-                    requestMethod.invoke(this, new String[]{"android.permission.WRITE_EXTERNAL_STORAGE"}, REQUEST_WRITE_STORAGE);
+                    Api23.request(this, "android.permission.WRITE_EXTERNAL_STORAGE", REQUEST_WRITE_STORAGE);
                     return;
                 }
-            } catch (Exception e) {
+            } catch (Throwable e) {
             }
         }
 
@@ -1555,13 +2056,10 @@ public class DetailsActivity extends Activity {
     private void requestNotificationPermission() {
         if (android.os.Build.VERSION.SDK_INT < 33) return;
         try {
-            Method check = Context.class.getMethod("checkSelfPermission", String.class);
-            int r = (Integer) check.invoke(this, "android.permission.POST_NOTIFICATIONS");
-            if (r != PackageManager.PERMISSION_GRANTED) {
-                Method req = Activity.class.getMethod("requestPermissions", String[].class, int.class);
-                req.invoke(this, new String[]{"android.permission.POST_NOTIFICATIONS"}, REQUEST_POST_NOTIFICATIONS);
+            if (!Api23.isGranted(this, "android.permission.POST_NOTIFICATIONS")) {
+                Api23.request(this, "android.permission.POST_NOTIFICATIONS", REQUEST_POST_NOTIFICATIONS);
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
     }
 
@@ -1580,13 +2078,36 @@ public class DetailsActivity extends Activity {
     }
 
     private static final class NoAutoScrollScrollView extends TitleScrollView {
+        private boolean followFocus = false;
+
         NoAutoScrollScrollView(Context context) {
             super(context);
         }
 
+        void setFollowFocus(boolean on) {
+            followFocus = on;
+        }
+
         @Override
         protected int computeScrollDeltaToGetChildRectOnScreen(Rect rect) {
-            return 0;
+            return followFocus ? super.computeScrollDeltaToGetChildRectOnScreen(rect) : 0;
+        }
+    }
+
+    private static boolean isNavKey(int keyCode) {
+        return keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                || keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+                || keyCode == KeyEvent.KEYCODE_TAB;
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        boolean nav = detailsScroll != null && isNavKey(event.getKeyCode());
+        if (nav) detailsScroll.setFollowFocus(true);
+        try {
+            return super.dispatchKeyEvent(event);
+        } finally {
+            if (nav) detailsScroll.setFollowFocus(false);
         }
     }
 }

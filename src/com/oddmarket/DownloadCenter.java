@@ -7,7 +7,6 @@ import android.os.Handler;
 import android.os.Looper;
 
 import java.io.File;
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -182,8 +181,7 @@ public final class DownloadCenter {
         Intent intent = new Intent(app, DownloadService.class);
         try {
             if (android.os.Build.VERSION.SDK_INT >= 26) {
-                Method m = Context.class.getMethod("startForegroundService", Intent.class);
-                m.invoke(app, intent);
+                Api26.startForegroundService(app, intent);
             } else {
                 app.startService(intent);
             }

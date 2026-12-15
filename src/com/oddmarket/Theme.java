@@ -41,8 +41,7 @@ public class Theme {
     private static Boolean resolveSystemNightMode(Context context) {
         try {
             android.content.res.Configuration config = context.getResources().getConfiguration();
-            java.lang.reflect.Field uiModeField = android.content.res.Configuration.class.getField("uiMode");
-            int uiMode = uiModeField.getInt(config);
+            int uiMode = Api8.uiMode(config);
 
             final int UI_MODE_NIGHT_MASK = 0x30;
             final int UI_MODE_NIGHT_YES = 0x20;
@@ -58,12 +57,10 @@ public class Theme {
         return CURRENT == DARK;
     }
 
-    /** Switches the theme at runtime; screens must be rebuilt/refreshed by the caller. */
     public static void setCurrent(int theme) {
         CURRENT = theme;
     }
 
-    // Resource colors never change at runtime (light/dark are separate ids), so look each one up once.
     private static final android.util.SparseIntArray COLOR_CACHE = new android.util.SparseIntArray();
 
     private static int color(int resId) {
@@ -161,11 +158,8 @@ public class Theme {
         applyFonts(footerRoot);
     }
 
-    private static android.graphics.drawable.GradientDrawable flatShape(int color) {
-        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
-        shape.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
-        shape.setColor(color);
-        return shape;
+    private static android.graphics.drawable.Drawable flatShape(int color) {
+        return new android.graphics.drawable.ColorDrawable(color);
     }
 
     private static final class SoftHighlight extends android.graphics.drawable.Drawable {
@@ -307,10 +301,6 @@ public class Theme {
         }
     }
 
-    /**
-     * Opaque colour a flat button shows in the pressed / focused state: the base colour with the
-     * highlight laid over it exactly as SoftHighlight (square) draws it.
-     */
     public static int buttonStateColor(int normal, int glow) {
         float a = (android.graphics.Color.alpha(glow) / 255f) * SoftHighlight.SQUARE_ALPHA;
         int r = Math.round(android.graphics.Color.red(normal) * (1f - a) + android.graphics.Color.red(glow) * a);
@@ -483,49 +473,18 @@ public class Theme {
             w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(bg));
 
             if (android.os.Build.VERSION.SDK_INT >= 21) {
-
-                w.clearFlags(0x04000000 | 0x08000000);
-                w.addFlags(0x80000000);
-                invokeInt(w, "setStatusBarColor", STATUS_BAR_COLOR);
-                invokeInt(w, "setNavigationBarColor", bg);
+                Api21.applyBars(w, STATUS_BAR_COLOR, bg);
             }
             if (android.os.Build.VERSION.SDK_INT >= 23) {
-                applySystemBarIcons(w);
+                int navMode = 0;
+                if (android.os.Build.VERSION.SDK_INT >= 26) navMode = isDark() ? 1 : 2;
+                Api23.applySystemBarIcons(w, navMode);
             }
             if (android.os.Build.VERSION.SDK_INT >= 21) {
-                applyTaskHeader(activity, bg);
+                Api21.setTaskDescription(activity, bg | 0xFF000000);
             }
         } catch (Throwable t) {
         }
-    }
-
-    private static void applySystemBarIcons(android.view.Window w) throws Exception {
-        final int LIGHT_STATUS_BAR = 0x00002000;
-        final int LIGHT_NAVIGATION_BAR = 0x00000010;
-
-        android.view.WindowManager.LayoutParams lp = w.getAttributes();
-        java.lang.reflect.Field field = android.view.WindowManager.LayoutParams.class.getField("systemUiVisibility");
-        int flags = field.getInt(lp);
-
-        flags &= ~LIGHT_STATUS_BAR;
-        if (android.os.Build.VERSION.SDK_INT >= 26) {
-            if (isDark()) flags &= ~LIGHT_NAVIGATION_BAR;
-            else flags |= LIGHT_NAVIGATION_BAR;
-        }
-        field.setInt(lp, flags);
-        w.setAttributes(lp);
-    }
-
-    private static void applyTaskHeader(android.app.Activity activity, int color) throws Exception {
-
-        Class<?> tdCls = Class.forName("android.app.ActivityManager$TaskDescription");
-        Object td = tdCls.getConstructor(String.class, android.graphics.Bitmap.class, int.class)
-                .newInstance(null, null, color | 0xFF000000);
-        android.app.Activity.class.getMethod("setTaskDescription", tdCls).invoke(activity, td);
-    }
-
-    private static void invokeInt(Object target, String method, int value) throws Exception {
-        target.getClass().getMethod(method, int.class).invoke(target, value);
     }
 
     public static void applyFonts(android.view.View root) {

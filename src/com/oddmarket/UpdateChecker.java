@@ -7,7 +7,6 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.SystemClock;
 
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -80,8 +79,6 @@ final class UpdateChecker {
                 if (installed != null && Utils.isVersionOlder(installed, e.version)) names.add(e.name);
             }
             if (snap.failed > 0) {
-                // Partial data (some requests failed): only ever ADD/raise a notification, never clear or lower it,
-                // and retry soon (do not start the cooldown).
                 if (names.size() > lastCount(app)) report(app, names);
                 return;
             }
@@ -129,10 +126,8 @@ final class UpdateChecker {
     private static boolean canNotify(Context c) {
         if (android.os.Build.VERSION.SDK_INT < 33) return true;
         try {
-            Method check = Context.class.getMethod("checkSelfPermission", String.class);
-            int r = (Integer) check.invoke(c, "android.permission.POST_NOTIFICATIONS");
-            return r == PackageManager.PERMISSION_GRANTED;
-        } catch (Exception e) {
+            return Api23.isGranted(c, "android.permission.POST_NOTIFICATIONS");
+        } catch (Throwable e) {
             return true;
         }
     }

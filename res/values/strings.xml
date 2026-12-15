@@ -173,4 +173,7 @@
         <item quantity="one">Available %d update</item>
         <item quantity="other">Available %d updates</item>
     </plurals>
+    <string name="version_pick_title">Choose version</string>
+    <string name="version_current">current</string>
+    <string name="desc_version_picker">Version %1$s. Tap to choose another version</string>
 </resources>

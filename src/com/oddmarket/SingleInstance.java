@@ -7,15 +7,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
 
-/**
- * Registry of live activities.
- *
- * claim()  - at most one instance per class: a newer instance closes the older one (no duplicates).
- * track()  - just registers the activity, no uniqueness.
- *
- * Every entry remembers the settings version it was built with, so a theme / language change can
- * refresh the screens that are already open (see refreshOthers / refreshIfStale).
- */
 final class SingleInstance {
 
     private static final class Entry {
@@ -68,7 +59,6 @@ final class SingleInstance {
         }
     }
 
-    /** The live instance of the class, or null (also when it is already finishing). */
     static Activity current(Class<?> cls) {
         synchronized (LIVE) {
             WeakReference<Activity> ref = LIVE.get(cls);
@@ -84,7 +74,6 @@ final class SingleInstance {
         return null;
     }
 
-    /** The activity has just been rebuilt in place for the current settings. */
     static void markCurrent(Activity activity) {
         synchronized (LIVE) {
             Entry e = find(activity);
@@ -92,11 +81,6 @@ final class SingleInstance {
         }
     }
 
-    /**
-     * Theme / language changed: rebuild every other open screen right now, while it is hidden
-     * behind the one the user is looking at, so nothing flashes when they go back.
-     * Old devices (no Activity.recreate) fall back to refreshIfStale() on resume.
-     */
     static void refreshOthers(Activity except) {
         if (android.os.Build.VERSION.SDK_INT < 11) return;
         ArrayList<Activity> stale = new ArrayList<Activity>();
@@ -114,7 +98,6 @@ final class SingleInstance {
         for (int i = 0; i < stale.size(); i++) Utils.recreateCompat(stale.get(i));
     }
 
-    /** Safety net for onResume: the screen was built before the last settings change. */
     static boolean refreshIfStale(Activity activity) {
         boolean stale;
         synchronized (LIVE) {

@@ -177,4 +177,7 @@
         <item quantity="many">Доступно %d обновлений</item>
         <item quantity="other">Доступно %d обновления</item>
     </plurals>
+    <string name="version_pick_title">Выберите версию</string>
+    <string name="version_current">текущая</string>
+    <string name="desc_version_picker">Версия %1$s. Нажмите, чтобы выбрать другую версию</string>
 </resources>

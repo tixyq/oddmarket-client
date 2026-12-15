@@ -50,7 +50,6 @@ public final class FileLogger {
                 + " app=" + (ctx != null ? ctx.getPackageName() : "?"));
     }
 
-    /** INFO is ignored: only WARN and ERROR are logged. */
     public static void i(String tag, String msg) {
     }
 
@@ -124,20 +123,13 @@ public final class FileLogger {
         }
     }
 
-    /**
-     * Android 11+ (API 30) does not allow writing into the root of shared storage
-     * without "All files access" (MANAGE_EXTERNAL_STORAGE), which the user grants in Settings.
-     */
     public static boolean hasExternalAccess() {
         try {
             if (android.os.Build.VERSION.SDK_INT >= 30) {
-                java.lang.reflect.Method m = Environment.class.getMethod("isExternalStorageManager");
-                return (Boolean) m.invoke(null);
+                return Api30.isExternalStorageManager();
             }
             if (android.os.Build.VERSION.SDK_INT >= 23 && appContext != null) {
-                java.lang.reflect.Method m = Context.class.getMethod("checkSelfPermission", String.class);
-                return ((Integer) m.invoke(appContext, "android.permission.WRITE_EXTERNAL_STORAGE"))
-                        == android.content.pm.PackageManager.PERMISSION_GRANTED;
+                return Api23.isGranted(appContext, "android.permission.WRITE_EXTERNAL_STORAGE");
             }
             return true;
         } catch (Throwable t) {
@@ -158,7 +150,6 @@ public final class FileLogger {
             fos.write(line.getBytes("UTF-8"));
             fos.flush();
         } catch (Throwable t) {
-            // external log is best-effort; the internal log is always written
         } finally {
             if (fos != null) {
                 try {

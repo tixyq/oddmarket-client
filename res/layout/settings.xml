@@ -20,6 +20,7 @@
             android:background="@drawable/list_item_selector"
                 android:tag="soft_row"
             android:clickable="true"
+                android:focusable="true"
             android:paddingTop="20dp"
             android:paddingBottom="20dp">
 
@@ -216,7 +217,8 @@
                 android:padding="10dp"
                 android:background="@drawable/list_item_selector"
                 android:tag="soft_row"
-                android:clickable="true">
+                android:clickable="true"
+                android:focusable="true">
                 <RadioButton
                     android:id="@+id/lang_ru_check"
                     android:layout_width="wrap_content"
@@ -242,6 +244,7 @@
                 android:background="@drawable/list_item_selector"
                 android:tag="soft_row"
                 android:clickable="true"
+                android:focusable="true"
                 android:layout_marginLeft="12dp">
                 <RadioButton
                     android:id="@+id/lang_en_check"
@@ -288,7 +291,8 @@
                 android:padding="10dp"
                 android:background="@drawable/list_item_selector"
                 android:tag="soft_row"
-                android:clickable="true">
+                android:clickable="true"
+                android:focusable="true">
                 <RadioButton
                     android:id="@+id/theme_light_check"
                     android:layout_width="wrap_content"
@@ -314,6 +318,7 @@
                 android:background="@drawable/list_item_selector"
                 android:tag="soft_row"
                 android:clickable="true"
+                android:focusable="true"
                 android:layout_marginLeft="12dp">
                 <RadioButton
                     android:id="@+id/theme_dark_check"
@@ -533,7 +538,9 @@
                     android:layout_height="wrap_content"
                     android:text="@string/settings_telegram_link"
                     android:textSize="14sp"
-                    android:clickable="true" />
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:tag="soft_row" />
             </LinearLayout>
 
             <LinearLayout
@@ -553,7 +560,9 @@
                     android:layout_height="wrap_content"
                     android:text="@string/settings_admin_link"
                     android:textSize="14sp"
-                    android:clickable="true" />
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:tag="soft_row" />
             </LinearLayout>
         </LinearLayout>
 

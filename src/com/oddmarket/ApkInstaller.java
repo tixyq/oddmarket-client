@@ -58,11 +58,9 @@ public final class ApkInstaller {
         DownloadNotifier.showError(activity, r.name, activity.getString(textRes), r.page, r.notifId);
     }
 
-    /** Android 8+: PackageManager.canRequestPackageInstalls(); reflection keeps old SDKs compiling. */
     private static boolean canInstallPackages(Activity activity) {
         try {
-            java.lang.reflect.Method m = android.content.pm.PackageManager.class.getMethod("canRequestPackageInstalls");
-            return (Boolean) m.invoke(activity.getPackageManager());
+            return Api26.canRequestPackageInstalls(activity.getPackageManager());
         } catch (Throwable t) {
             return true;
         }
@@ -72,7 +70,6 @@ public final class ApkInstaller {
         File file = r.file;
         try {
             if (android.os.Build.VERSION.SDK_INT >= 26 && !canInstallPackages(activity)) {
-                // Android 8+: installing APKs needs a per-app "Install unknown apps" permission.
                 FileLogger.w(Utils.TAG, "Install blocked: 'install unknown apps' not allowed for this app");
                 Toast.makeText(activity, R.string.toast_allow_unknown_sources, Toast.LENGTH_LONG).show();
                 try {

@@ -7,7 +7,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 
-import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 
 final class DownloadNotifier {
@@ -48,13 +47,9 @@ final class DownloadNotifier {
         if (android.os.Build.VERSION.SDK_INT < 26 || !channelsCreated.add(channelId)) return;
         try {
             boolean updates = CHANNEL_UPDATES.equals(channelId);
-            Class<?> chCls = Class.forName("android.app.NotificationChannel");
-            Constructor<?> ctor = chCls.getConstructor(String.class, CharSequence.class, int.class);
-            Object channel = ctor.newInstance(channelId,
+            Api26.createChannel(c, channelId,
                     c.getString(updates ? R.string.notif_channel_updates : R.string.notif_channel_downloads),
                     updates ? 3 : 2 );
-            Method create = NotificationManager.class.getMethod("createNotificationChannel", chCls);
-            create.invoke(notificationManager(c), channel);
         } catch (Throwable t) {
         }
     }
@@ -192,35 +187,27 @@ final class DownloadNotifier {
             if (progress != NO_PROGRESS && android.os.Build.VERSION.SDK_INT < 14) {
                 return buildLegacyProgress(c, title, text, icon, when, open, progress);
             }
-            if (android.os.Build.VERSION.SDK_INT >= 11) {
+            final int sdk = android.os.Build.VERSION.SDK_INT;
+            if (sdk >= 11) {
                 ensureChannel(c, channelId);
-                Class<?> bCls = Class.forName("android.app.Notification$Builder");
-                Object b;
-                if (android.os.Build.VERSION.SDK_INT >= 26) {
-                    b = bCls.getConstructor(Context.class, String.class).newInstance(c, channelId);
-                } else {
-                    b = bCls.getConstructor(Context.class).newInstance(c);
+                final boolean hasProgress = progress != NO_PROGRESS;
+                final boolean indet = progress < 0;
+                if (sdk >= 26) {
+                    return Api26.buildNotification(c, channelId, icon, largeIcon, title, text, open,
+                            ongoing, when, hasProgress, progress, indet);
                 }
-                bCls.getMethod("setSmallIcon", int.class).invoke(b, icon);
-                if (largeIcon != null) {
-                    bCls.getMethod("setLargeIcon", android.graphics.Bitmap.class).invoke(b, largeIcon);
+                if (sdk >= 16) {
+                    return Api16.buildNotification(c, icon, largeIcon, title, text, open,
+                            ongoing, when, hasProgress, progress, indet);
                 }
-                bCls.getMethod("setContentTitle", CharSequence.class).invoke(b, title);
-                if (text != null) bCls.getMethod("setContentText", CharSequence.class).invoke(b, text);
-                bCls.getMethod("setContentIntent", PendingIntent.class).invoke(b, open);
-                bCls.getMethod("setOngoing", boolean.class).invoke(b, ongoing);
-                bCls.getMethod("setWhen", long.class).invoke(b, when);
-                if (progress != NO_PROGRESS) {
-                    boolean indet = progress < 0;
-                    bCls.getMethod("setProgress", int.class, int.class, boolean.class)
-                            .invoke(b, 100, indet ? 0 : progress, indet);
+                if (sdk >= 14) {
+                    return Api14.buildNotification(c, icon, largeIcon, title, text, open,
+                            ongoing, when, hasProgress, progress, indet);
                 }
-                String buildName = android.os.Build.VERSION.SDK_INT >= 16 ? "build" : "getNotification";
-                return (Notification) bCls.getMethod(buildName).invoke(b);
+                return Api11.buildNotification(c, icon, largeIcon, title, text, open, ongoing, when);
             }
 
-            Constructor<Notification> ctor = Notification.class.getConstructor(int.class, CharSequence.class, long.class);
-            Notification n = ctor.newInstance(icon, title, when);
+            Notification n = new Notification(icon, title, when);
             Method set = Notification.class.getMethod("setLatestEventInfo",
                     Context.class, CharSequence.class, CharSequence.class, PendingIntent.class);
             set.invoke(n, c, title, text == null ? "" : text, open);
@@ -234,8 +221,7 @@ final class DownloadNotifier {
     @SuppressWarnings("deprecation")
     private static Notification buildLegacyProgress(Context c, String title, String text, int icon, long when,
                                                     PendingIntent open, int progress) throws Exception {
-        Constructor<Notification> ctor = Notification.class.getConstructor(int.class, CharSequence.class, long.class);
-        Notification n = ctor.newInstance(icon, title, when);
+        Notification n = new Notification(icon, title, when);
         boolean indet = progress < 0;
         android.widget.RemoteViews rv = new android.widget.RemoteViews(c.getPackageName(), R.layout.notif_progress);
         rv.setImageViewResource(R.id.notif_icon, icon);

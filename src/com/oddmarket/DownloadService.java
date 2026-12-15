@@ -92,11 +92,10 @@ public class DownloadService extends Service {
         try {
             if (android.os.Build.VERSION.SDK_INT >= 29) {
                 if (n == null) n = new Notification();
-                Method m = Service.class.getMethod("startForeground", int.class, Notification.class, int.class);
-                m.invoke(this, DownloadNotifier.ID_PROGRESS, n, 1 );
+                Api29.startForegroundDataSync(this, DownloadNotifier.ID_PROGRESS, n);
             } else if (android.os.Build.VERSION.SDK_INT >= 5) {
                 if (n == null) n = new Notification();
-                startForeground(DownloadNotifier.ID_PROGRESS, n);
+                Api5.startForeground(this, DownloadNotifier.ID_PROGRESS, n);
             } else {
 
                 try {
@@ -116,7 +115,7 @@ public class DownloadService extends Service {
     void leaveForeground() {
         try {
             if (android.os.Build.VERSION.SDK_INT >= 5) {
-                stopForeground(true);
+                Api5.stopForeground(this, true);
             } else {
                 try {
                     Method sf = Service.class.getMethod("setForeground", boolean.class);
@@ -307,8 +306,6 @@ public class DownloadService extends Service {
                 wasCancelled = true;
                 deletePartial();
             } catch (final Throwable e) {
-                // Throwable on purpose: an OutOfMemoryError / NoSuchMethodError in this thread would
-                // otherwise kill the whole process (and leave the notification stuck) while the app is in background.
                 if (cancelled) {
                     wasCancelled = true;
                     deletePartial();

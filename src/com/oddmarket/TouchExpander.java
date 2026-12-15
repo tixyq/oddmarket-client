@@ -13,10 +13,6 @@ import android.widget.ScrollView;
 import java.util.ArrayList;
 import java.util.WeakHashMap;
 
-/**
- * Makes small views easier to tap (touch target of at least 48dp) WITHOUT changing the layout:
- * the extra area is invisible and only exists for touch handling (via TouchDelegate on an ancestor).
- */
 final class TouchExpander {
 
     private static final int MIN_DP = 48;
@@ -24,7 +20,6 @@ final class TouchExpander {
 
     private TouchExpander() {}
 
-    /** Call once per view; the ancestor is resolved after the first layout pass. */
     static void expand(final View v) {
         if (v == null) return;
         v.post(new Runnable() {

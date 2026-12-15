@@ -180,7 +180,6 @@ final class InstalledCatalog {
                         try {
                             putCache(cache, pkg, makeEntry(fetchOne(pkg)));
                         } catch (Throwable e) {
-                            // Throwable: an Error in a pool thread would crash the whole app in background.
                             failed.incrementAndGet();
                         } finally {
                             done.countDown();

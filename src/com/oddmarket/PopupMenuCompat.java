@@ -72,10 +72,12 @@ public final class PopupMenuCompat {
 
             boolean dark = Theme.isDark();
             int theme = (sdk >= 14) ? (dark ? 4 : 5) : (dark ? 2 : 3);
+            if (sdk >= 21) {
+                theme = Api21.dialogTheme(dark);
+            }
             try {
-                return AlertDialog.Builder.class.getConstructor(Context.class, int.class)
-                        .newInstance(activity, Integer.valueOf(theme));
-            } catch (Exception e) {
+                return Api11.newDialogBuilder(activity, theme);
+            } catch (Throwable e) {
             }
         }
         return new AlertDialog.Builder(activity);

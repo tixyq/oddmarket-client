@@ -113,9 +113,8 @@ public final class AccountManager {
     private static void applyInvisibleAppearance(WebView webView) {
         if (android.os.Build.VERSION.SDK_INT >= 11) {
             try {
-                java.lang.reflect.Method m = View.class.getMethod("setAlpha", float.class);
-                m.invoke(webView, 0f);
-            } catch (Exception e) {
+                Api11.setAlpha(webView, 0f);
+            } catch (Throwable e) {
             }
         }
     }
@@ -133,6 +132,10 @@ public final class AccountManager {
         Utils.configureWebView(webView);
         CookieHelper.enableCookiesForWebView(webView);
         applyInvisibleAppearance(webView);
+        webView.setFocusable(false);
+        webView.setFocusableInTouchMode(false);
+        webView.setClickable(false);
+        webView.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         hostView.addView(webView, hiddenWebViewParams(hostView, activity));
 
         final Handler handler = new Handler(activity.getMainLooper());
@@ -166,10 +169,11 @@ public final class AccountManager {
                 CookieHelper.flush();
                 webView.stopLoading();
                 webView.setWebViewClient(null);
-                try {
-                    java.lang.reflect.Method m = WebView.class.getMethod("removeJavascriptInterface", String.class);
-                    m.invoke(webView, LEGACY_JS_BRIDGE_NAME);
-                } catch (Exception ignored) {}
+                if (android.os.Build.VERSION.SDK_INT >= 11) {
+                    try {
+                        Api11.removeJavascriptInterface(webView, LEGACY_JS_BRIDGE_NAME);
+                    } catch (Throwable ignored) {}
+                }
                 hostView.removeView(webView);
                 webView.destroy();
             }
@@ -203,7 +207,7 @@ public final class AccountManager {
             }
         };
 
-        webView.setWebViewClient(new WebViewClient() {
+        webView.setWebViewClient(Utils.trustSsl(new WebViewClient() {
             public void onPageFinished(WebView view, String finishedUrl) {
 
                 CookieHelper.flush();
@@ -225,11 +229,7 @@ public final class AccountManager {
                 cleanup.run();
                 if (callback != null) callback.onBody(null);
             }
-
-            public void onReceivedSslError(WebView view, android.webkit.SslErrorHandler handler, android.net.http.SslError error) {
-                handler.proceed();
-            }
-        });
+        }));
 
         handler.postDelayed(new Runnable() {
             public void run() {
@@ -311,6 +311,7 @@ public final class AccountManager {
                         nickname = loggedIn ? trimmed : null;
                         saveResult(activity, loggedIn, nickname);
                         recordCheckOutcome(activity, true);
+                        if (loggedIn) CookieHelper.persistSession(UrlBuilder.BASE_URL);
                     }
                 }
                 if (callback != null) callback.onResult(loggedIn, nickname);

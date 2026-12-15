@@ -16,7 +16,6 @@ public class FilledStarSpan extends ReplacementSpan {
         this.fillColor = fillColor;
     }
 
-    // Reused scratch paint: spans are measured/drawn on the UI thread only, so no per-call allocation.
     private Paint work;
 
     private Paint scaled(Paint src) {

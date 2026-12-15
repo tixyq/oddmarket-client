@@ -16,6 +16,7 @@ import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AbsListView;
+import android.widget.AdapterView;
 import android.widget.BaseAdapter;
 import android.widget.CheckBox;
 import android.widget.FrameLayout;
@@ -26,7 +27,6 @@ import android.widget.Toast;
 
 import org.json.JSONObject;
 
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -145,7 +145,6 @@ public class ManageAppsActivity extends Activity {
         root = new FrameLayout(this);
         root.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.FILL_PARENT));
-        root.setBackgroundColor(MainActivity.elColor());
 
         backing = new View(this);
         backing.setBackgroundColor(MainActivity.bgColor());
@@ -159,6 +158,7 @@ public class ManageAppsActivity extends Activity {
         listView.setDividerHeight(0);
 
         listView.setSelector(new android.graphics.drawable.ColorDrawable(0x00000000));
+        listView.setItemsCanFocus(false);
 
         View zeroBacking = new View(this);
         zeroBacking.setBackgroundColor(MainActivity.bgColor());
@@ -168,6 +168,28 @@ public class ManageAppsActivity extends Activity {
         adapter = new InstalledAdapter();
         listView.setAdapter(adapter);
         listView.setOnScrollListener(ScrollGate.LIST);
+        listView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                View row = view.findViewById(R.id.manage_item_row);
+                if (row != null) row.performClick();
+            }
+        });
+        listView.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+            public boolean onItemLongClick(AdapterView<?> parent, View view, int position, long id) {
+                int i = position - listView.getHeaderViewsCount();
+                if (view.isInTouchMode() || i < 0 || i >= appList.size()) return false;
+                toggle(appList.get(i).pkg);
+                return true;
+            }
+        });
+        listView.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (view != null && !view.isInTouchMode() && view.getTop() < GhostTitle.heightPx(ManageAppsActivity.this)) {
+                    listView.setSelectionFromTop(position, GhostTitle.heightPx(ManageAppsActivity.this));
+                }
+            }
+            public void onNothingSelected(AdapterView<?> parent) {}
+        });
         root.addView(listView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.FILL_PARENT));
 
@@ -635,15 +657,12 @@ public class ManageAppsActivity extends Activity {
         }
         if (android.os.Build.VERSION.SDK_INT >= 23) {
             try {
-                Method check = Context.class.getMethod("checkSelfPermission", String.class);
-                int r = (Integer) check.invoke(this, "android.permission.WRITE_EXTERNAL_STORAGE");
-                if (r != PackageManager.PERMISSION_GRANTED) {
+                if (!Api23.isGranted(this, "android.permission.WRITE_EXTERNAL_STORAGE")) {
                     pendingUpdateAfterPermission = true;
-                    Method req = Activity.class.getMethod("requestPermissions", String[].class, int.class);
-                    req.invoke(this, new String[]{"android.permission.WRITE_EXTERNAL_STORAGE"}, REQ_WRITE_STORAGE);
+                    Api23.request(this, "android.permission.WRITE_EXTERNAL_STORAGE", REQ_WRITE_STORAGE);
                     return;
                 }
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
             }
         }
         requestNotificationPermission();
@@ -737,13 +756,10 @@ public class ManageAppsActivity extends Activity {
     private void requestNotificationPermission() {
         if (android.os.Build.VERSION.SDK_INT < 33) return;
         try {
-            Method check = Context.class.getMethod("checkSelfPermission", String.class);
-            int r = (Integer) check.invoke(this, "android.permission.POST_NOTIFICATIONS");
-            if (r != PackageManager.PERMISSION_GRANTED) {
-                Method req = Activity.class.getMethod("requestPermissions", String[].class, int.class);
-                req.invoke(this, new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_POST_NOTIFICATIONS);
+            if (!Api23.isGranted(this, "android.permission.POST_NOTIFICATIONS")) {
+                Api23.request(this, "android.permission.POST_NOTIFICATIONS", REQ_POST_NOTIFICATIONS);
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
     }
 
@@ -796,11 +812,11 @@ public class ManageAppsActivity extends Activity {
         }
 
         public boolean isEnabled(int position) {
-            return false;
+            return true;
         }
 
         public boolean areAllItemsEnabled() {
-            return false;
+            return true;
         }
 
         public View getView(int position, View convertView, ViewGroup parent) {

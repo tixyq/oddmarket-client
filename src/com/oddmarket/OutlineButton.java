@@ -3,24 +3,23 @@ package com.oddmarket;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.text.TextPaint;
+import android.graphics.Rect;
+import android.text.Layout;
 import android.util.AttributeSet;
+import android.view.Gravity;
 import android.widget.Button;
 
-/**
- * Button whose label has a thick outline in a given colour (the button's own colour), so the text stays
- * readable and cleanly cut out where it overlaps the picture drawn on the button.
- */
 public class OutlineButton extends Button {
 
-    /** Total stroke width; half of it shows outside the glyphs. */
-    private static final float OUTLINE_DP = 4f;
+    private static final float PAD_DP = 2f;
 
+    private final Paint platePaint = new Paint();
+    private final Rect line = new Rect();
     private int outlineNormal;
     private int outlinePressed;
     private int outlineFocused;
     private boolean outlineEnabled;
-    private boolean drawing;
+    private float padPx = -1f;
 
     public OutlineButton(Context context) {
         super(context);
@@ -34,7 +33,6 @@ public class OutlineButton extends Button {
         super(context, attrs, defStyle);
     }
 
-    /** Outline colour per button state, so it always matches the background (normal / touched / focused). */
     public void setOutlineColors(int normal, int pressed, int focused) {
         outlineNormal = normal;
         outlinePressed = pressed;
@@ -49,42 +47,24 @@ public class OutlineButton extends Button {
         return outlineNormal;
     }
 
-    /** setTextColor() below invalidates; inside onDraw that would loop forever. */
-    @Override
-    public void invalidate() {
-        if (drawing) return;
-        super.invalidate();
-    }
-
     @Override
     protected void onDraw(Canvas canvas) {
-        if (!outlineEnabled) {
-            super.onDraw(canvas);
-            return;
-        }
-        TextPaint paint = getPaint();
-        int fill = getCurrentTextColor();
-        Paint.Style style = paint.getStyle();
-        float width = paint.getStrokeWidth();
-        Paint.Join join = paint.getStrokeJoin();
-        drawing = true;
-        try {
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeJoin(Paint.Join.ROUND);
-            paint.setStrokeWidth(OUTLINE_DP * getResources().getDisplayMetrics().density);
-            setTextColor(currentOutline());
-            super.onDraw(canvas);
+        Layout layout = getLayout();
+        if (outlineEnabled && layout != null && layout.getLineCount() > 0) {
+            if (padPx < 0f) padPx = PAD_DP * getResources().getDisplayMetrics().density;
+            platePaint.setColor(currentOutline());
 
-            paint.setStyle(style);
-            paint.setStrokeJoin(join);
-            paint.setStrokeWidth(width);
-            setTextColor(fill);
-            super.onDraw(canvas);
-        } finally {
-            paint.setStyle(style);
-            paint.setStrokeJoin(join);
-            paint.setStrokeWidth(width);
-            drawing = false;
+            int avail = getWidth() - getCompoundPaddingLeft() - getCompoundPaddingRight();
+            int hg = getGravity() & Gravity.HORIZONTAL_GRAVITY_MASK;
+            for (int i = 0; i < layout.getLineCount(); i++) {
+                getLineBounds(i, line);
+                float w = layout.getLineWidth(i);
+                float left = getCompoundPaddingLeft();
+                if (hg == Gravity.RIGHT) left += avail - w;
+                else if (hg != Gravity.LEFT) left += (avail - w) / 2f;
+                canvas.drawRect(left - padPx, line.top - padPx, left + w + padPx, line.bottom + padPx, platePaint);
+            }
         }
+        super.onDraw(canvas);
     }
 }

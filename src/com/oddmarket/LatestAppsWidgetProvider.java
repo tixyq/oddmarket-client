@@ -31,14 +31,13 @@ public class LatestAppsWidgetProvider extends AppWidgetProvider {
 
     private void refresh(final Context context) {
 
-        final android.content.BroadcastReceiver.PendingResult pendingResult =
-                android.os.Build.VERSION.SDK_INT >= 11 ? goAsync() : null;
+        final Object pendingResult = android.os.Build.VERSION.SDK_INT >= 11 ? Api11.goAsync(this) : null;
         Utils.runBackground(new Runnable() {
             public void run() {
                 try {
                     WidgetUpdateWorker.updateAllWidgets(context.getApplicationContext());
                 } finally {
-                    if (pendingResult != null) pendingResult.finish();
+                    if (pendingResult != null) Api11.finish(pendingResult);
                 }
             }
         });

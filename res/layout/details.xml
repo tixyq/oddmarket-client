@@ -35,7 +35,7 @@
                     android:layout_width="fill_parent"
                     android:layout_height="wrap_content">
 
-                    <ImageView
+                    <com.oddmarket.FocusImageView
                         android:id="@+id/details_icon"
                         android:layout_width="72dp"
                         android:layout_height="72dp"
@@ -55,9 +55,10 @@
                         <TextView
                             android:id="@+id/details_version"
                             android:textSize="14sp"
-                            android:layout_width="fill_parent"
+                            android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp" />
+                            android:paddingTop="4dp"
+                            android:paddingBottom="6dp" />
                     </LinearLayout>
                 </LinearLayout>
 
@@ -114,7 +115,7 @@
                 android:textStyle="bold"
                 android:visibility="gone" />
 
-            <HorizontalScrollView
+            <com.oddmarket.EdgeFadeScrollView
                 android:id="@+id/details_screenshots_scroll"
                 android:layout_width="fill_parent"
                 android:layout_height="wrap_content"
@@ -122,14 +123,16 @@
                 android:paddingRight="12dp"
                 android:paddingTop="16dp"
                 android:paddingBottom="16dp"
+                android:clipToPadding="false"
                 android:scrollbars="none"
+                android:fadingEdge="none"
                 android:visibility="gone">
                 <LinearLayout
                     android:id="@+id/details_screenshots_container"
                     android:orientation="horizontal"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content" />
-            </HorizontalScrollView>
+            </com.oddmarket.EdgeFadeScrollView>
 
             <TextView
                 android:id="@+id/details_caption_description"

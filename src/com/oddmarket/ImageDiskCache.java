@@ -126,11 +126,6 @@ public final class ImageDiskCache {
         }
     }
 
-    /**
-     * Same cache/revalidation logic as {@link #fetch}, but never loads the image into the Java heap:
-     * the body is streamed straight to disk and the cached File is returned. Returns null when the
-     * disk cache is not initialised (caller falls back to {@link #fetch}).
-     */
     public static File fetchFile(String url, int timeoutMillis) throws Exception {
         File cacheDir = dir;
         if (cacheDir == null) return null;

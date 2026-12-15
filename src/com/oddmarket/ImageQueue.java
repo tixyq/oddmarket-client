@@ -7,14 +7,6 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
-/**
- * Image worker pool with a "newest request first" queue, like texture streaming: what scrolled into
- * view last is loaded first, requests for rows that already scrolled away wait at the back (and are
- * dropped by the loader when nobody wants them any more).
- *
- * Requests submitted in one burst (a page being bound top to bottom) form one generation and keep
- * their own order, so the top of a freshly loaded page is still loaded first.
- */
 final class ImageQueue {
 
     private static final long BURST_GAP_MS = 60L;

@@ -15,16 +15,19 @@
             layout="@layout/list_item"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_weight="1.0"
-            android:layout_marginRight="12dp" />
+            android:layout_weight="1.0" />
+
+        <View
+            android:id="@+id/item_row_slit"
+            android:layout_width="6dp"
+            android:layout_height="fill_parent" />
 
         <include
             android:id="@+id/item_row_right"
             layout="@layout/list_item"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_weight="1.0"
-            android:layout_marginLeft="12dp" />
+            android:layout_weight="1.0" />
 
     </LinearLayout>
 
@@ -39,15 +42,18 @@
             android:layout_width="0dp"
             android:layout_height="1px"
             android:layout_weight="1.0"
-            android:layout_marginRight="12dp"
             />
+
+        <View
+            android:id="@+id/item_row_slit_gap"
+            android:layout_width="6dp"
+            android:layout_height="1px" />
 
         <View
             android:id="@+id/item_row_divider_right"
             android:layout_width="0dp"
             android:layout_height="1px"
             android:layout_weight="1.0"
-            android:layout_marginLeft="12dp"
             />
 
     </LinearLayout>

@@ -116,6 +116,7 @@ public class SearchActivity extends Activity {
         ghostTitle.setTitle("");
 
         addSearchField();
+        keepFocusedRowBelowTitle();
         watchKeyboard();
         lockSearchBox();
 
@@ -123,6 +124,30 @@ public class SearchActivity extends Activity {
         root.setFocusableInTouchMode(true);
         root.requestFocus();
         updateHint();
+    }
+
+    private void keepFocusedRowBelowTitle() {
+        root.getViewTreeObserver().addOnGlobalFocusChangeListener(
+                new android.view.ViewTreeObserver.OnGlobalFocusChangeListener() {
+                    public void onGlobalFocusChanged(View oldFocus, View newFocus) {
+                        if (newFocus == null || newFocus == listView || listView.isInTouchMode()) return;
+                        View row = newFocus;
+                        while (row != null && row.getParent() != listView) {
+                            android.view.ViewParent p = row.getParent();
+                            row = (p instanceof View) ? (View) p : null;
+                        }
+                        if (row == null) return;
+                        final int bar = GhostTitle.heightPx(SearchActivity.this);
+                        if (row.getTop() >= bar) return;
+                        final int pos = listView.getPositionForView(row);
+                        if (pos < 0) return;
+                        listView.post(new Runnable() {
+                            public void run() {
+                                if (!destroyed) listView.setSelectionFromTop(pos, bar);
+                            }
+                        });
+                    }
+                });
     }
 
     private void paintWindow() {
@@ -143,7 +168,6 @@ public class SearchActivity extends Activity {
         root = new FrameLayout(this);
         root.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.FILL_PARENT));
-        root.setBackgroundColor(MainActivity.elColor());
 
         backing = new View(this);
         backing.setBackgroundColor(MainActivity.bgColor());
@@ -180,6 +204,8 @@ public class SearchActivity extends Activity {
         hintView.setGravity(Gravity.CENTER);
         hintView.setPadding(dp(16), dp(12), dp(16), dp(12));
         hintView.setClickable(true);
+        hintView.setFocusable(true);
+        hintView.setBackgroundDrawable(Theme.rowSelectorBackground());
         hintView.setVisibility(View.GONE);
         hintView.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -197,8 +223,7 @@ public class SearchActivity extends Activity {
 
     private void addSearchField() {
         int bar = GhostTitle.heightPx(this);
-        // Visual height of the field; the touch area (EditText) is at least 48dp.
-        int vh = Math.max(dp(32), Math.min(bar - dp(10), dp(40))) - dp(5);
+        int vh = Math.max(dp(32), Math.min(bar - dp(10), dp(40))) - dp(10);
         int h = Math.max(vh, dp(48));
         int vInset = (h - vh) / 2;
 
@@ -206,7 +231,7 @@ public class SearchActivity extends Activity {
         FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.FILL_PARENT, h, Gravity.TOP);
 
-        blp.leftMargin = dp(72);
+        blp.leftMargin = dp(56);
         blp.rightMargin = dp(12);
         blp.topMargin = (bar - h) / 2;
 
@@ -241,7 +266,7 @@ public class SearchActivity extends Activity {
         cross.setClickable(false);
         cross.setFocusable(false);
         clear.addView(cross, new LinearLayout.LayoutParams(dp(24), dp(24)));
-        clear.setPadding(dp(8), 0, 0, 0); // keeps the cross where it was while the touch area is 48dp wide
+        clear.setPadding(dp(8), 0, 0, 0);
         box.addView(clear, new FrameLayout.LayoutParams(dp(48),
                 ViewGroup.LayoutParams.FILL_PARENT, Gravity.RIGHT));
         clearBtn = clear;
@@ -284,6 +309,13 @@ public class SearchActivity extends Activity {
         ViewGroup content = (ViewGroup) findViewById(android.R.id.content);
         content.addView(box, blp);
         Theme.applyFonts(box);
+
+        searchBox.setId(Utils.generateViewId());
+        if (ghostTitle != null) {
+            searchBox.setNextFocusUpId(ghostTitle.getId());
+            searchBox.setNextFocusLeftId(ghostTitle.getId());
+            ghostTitle.setNextFocusDownId(searchBox.getId());
+        }
     }
 
     private void watchKeyboard() {
@@ -303,7 +335,7 @@ public class SearchActivity extends Activity {
         if (open != keyboardOpen) {
             keyboardOpen = open;
 
-            if (!open && searchBox != null && searchBox.hasFocus()) {
+            if (!open && searchBox != null && searchBox.hasFocus() && searchBox.isInTouchMode()) {
                 lockSearchBox();
             }
             updateHint();
@@ -407,7 +439,7 @@ public class SearchActivity extends Activity {
     private void lockSearchBox() {
         try {
 
-            searchBox.setFocusable(false);
+            searchBox.setFocusable(true);
             searchBox.setFocusableInTouchMode(false);
             searchBox.clearFocus();
             root.requestFocus();
@@ -448,7 +480,7 @@ public class SearchActivity extends Activity {
         super.onResume();
         if (SingleInstance.refreshIfStale(this)) return;
         paintWindow();
-        if (!keyboardOpen) lockSearchBox();
+        if (!keyboardOpen && searchBox.isInTouchMode()) lockSearchBox();
     }
 
     private void hideKeyboard() {
@@ -601,6 +633,7 @@ public class SearchActivity extends Activity {
         } else {
             hideStatus();
             listView.setSelection(0);
+            if (!listView.isInTouchMode() && !searchBox.hasFocus()) listView.requestFocus();
         }
     }
 
@@ -649,6 +682,7 @@ public class SearchActivity extends Activity {
             View clickTarget;
             View divider;
             int themeApplied = -1;
+            boolean emptySlot = false;
         }
 
         class FooterHolder {
@@ -733,6 +767,9 @@ public class SearchActivity extends Activity {
             }
             if (holder.themeApplied != Theme.CURRENT) {
                 Theme.applyFooter(holder.footerRoot);
+                holder.footerRoot.setBackgroundColor(MainActivity.bgColor());
+                View footerSlit = holder.footerRoot.findViewById(R.id.footer_slit);
+                if (footerSlit != null) footerSlit.setBackgroundColor(MainActivity.bgColor());
                 holder.themeApplied = Theme.CURRENT;
             }
             holder.imgPrev.setVisibility(hasPrev ? View.VISIBLE : View.INVISIBLE);
@@ -812,6 +849,10 @@ public class SearchActivity extends Activity {
             Holder lh = (Holder) left.getTag();
             Holder rh = (Holder) right.getTag();
             if (lh.themeApplied != Theme.CURRENT) {
+                View slit = row.findViewById(R.id.item_row_slit);
+                if (slit != null) slit.setBackgroundColor(MainActivity.bgColor());
+                View slitGap = row.findViewById(R.id.item_row_slit_gap);
+                if (slitGap != null) slitGap.setBackgroundColor(MainActivity.bgColor());
                 Theme.applyListItem(left);
                 Theme.applyDivider(lh.divider);
                 lh.themeApplied = Theme.CURRENT;
@@ -826,13 +867,32 @@ public class SearchActivity extends Activity {
             int rightIdx = leftIdx + 1;
             bindItem(lh, appList.get(leftIdx));
             if (rightIdx < appList.size()) {
+                if (rh.emptySlot) {
+                    rh.emptySlot = false;
+                    Theme.applyListItem(right);
+                    Theme.applyDivider(rh.divider);
+                    right.setClickable(true);
+                    right.setFocusable(true);
+                    rh.txtName.setVisibility(View.VISIBLE);
+                    rh.txtVer.setVisibility(View.VISIBLE);
+                    rh.imgIcon.setVisibility(View.VISIBLE);
+                }
                 right.setVisibility(View.VISIBLE);
                 rh.divider.setVisibility(View.VISIBLE);
                 bindItem(rh, appList.get(rightIdx));
             } else {
-                right.setVisibility(View.INVISIBLE);
-                rh.divider.setVisibility(View.INVISIBLE);
+                rh.emptySlot = true;
+                right.setVisibility(View.VISIBLE);
+                right.setBackgroundColor(MainActivity.bgColor());
                 right.setOnClickListener(null);
+                right.setClickable(false);
+                right.setFocusable(false);
+                rh.txtName.setVisibility(View.INVISIBLE);
+                rh.txtVer.setVisibility(View.INVISIBLE);
+                rh.txtRating.setVisibility(View.GONE);
+                rh.imgIcon.setVisibility(View.INVISIBLE);
+                rh.divider.setVisibility(View.VISIBLE);
+                rh.divider.setBackgroundColor(MainActivity.bgColor());
             }
             return row;
         }

@@ -49,10 +49,9 @@ public class MainActivity extends Activity {
     }
     private TitleScrollView scrollView;
     private ListView listView;
-    private EditText searchBox;
     private Button tabApps, tabGames;
     private TextView statusTextView;
-    private View listSpacerView;
+    private View headerView;
     private TextView errorOverlay;
     private boolean errorOverlayShown = false;
     private final Runnable errorHideRunnable = new Runnable() {
@@ -66,11 +65,13 @@ public class MainActivity extends Activity {
         }
     };
     private TextView accountBadgeView;
-    private View bannerTopSpacerView;
 
     private static final int ID_BANNER = Utils.generateViewId();
 
     private View bannerContainer;
+    private View bannerSlotView;
+    private FrameLayout bannerLabelSlot;
+    private boolean bannerPresent = false;
     private ImageView bannerViewFront;
     private ImageView bannerViewBack;
 
@@ -102,7 +103,7 @@ public class MainActivity extends Activity {
 
     private static final long ACCOUNT_CHECK_THROTTLE_MS = 30000;
     private static final long RATINGS_THROTTLE_MS = 600000;
-    private long lastAccountCheckMs = 0;
+    private long lastAccountCheckMs = -1;
     private long lastRatingsOkMs = 0;
 
     private AccountManager.Cancelable pendingAccountCheck;
@@ -124,6 +125,11 @@ public class MainActivity extends Activity {
     private List<JSONObject> bannersList = new ArrayList<JSONObject>();
     private int currentBannerIdx = 0;
     private boolean isFrontVisible = true;
+    private int bannerLoadSeq = 0;
+    private int bannerSeq = 0;
+    private int bannerSkip = 0;
+    private boolean bannerPaused = false;
+    private Runnable bannerFinishRunnable;
     private android.os.Handler bannerHandler = new android.os.Handler();
     private Runnable bannerRunnable = new Runnable() {
         public void run() {
@@ -205,7 +211,6 @@ public class MainActivity extends Activity {
     }
 
     private FrameLayout bannerImageWrapper;
-    private View searchClearContainer;
     private FrameLayout rootLayout;
     private GhostTitle ghostTitle;
     private DownloadUi downloadUi;
@@ -220,7 +225,6 @@ public class MainActivity extends Activity {
         long time;
     }
 
-    // Static: survives activity re-creation (rotation) so the list does not reload. UI thread only.
     private static final LinkedHashMap<String, CachedPage> pageCache =
             new LinkedHashMap<String, CachedPage>(16, 0.75f, true) {
                 protected boolean removeEldestEntry(Map.Entry<String, CachedPage> eldest) {
@@ -252,8 +256,6 @@ public class MainActivity extends Activity {
         buildBannerContainer();
         wireBannerClick();
         wireListAdapter();
-        wireSearchBox();
-        if (currentSearchQuery.length() > 0) searchBox.setText(currentSearchQuery);
         wireTabButtons();
         wireFocusOrder();
 
@@ -286,10 +288,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    /**
-     * Storage access for log.txt in the root of shared storage, asked once at launch:
-     * Android 11+ needs "All files access" (system settings page), Android 6-10 the runtime permission.
-     */
     private void askStorageAccessOnce() {
         try {
             android.content.SharedPreferences prefs = getSharedPreferences("prefs", MODE_PRIVATE);
@@ -305,26 +303,21 @@ public class MainActivity extends Activity {
                     startActivity(new Intent("android.settings.MANAGE_ALL_FILES_ACCESS_PERMISSION"));
                 }
             } else if (android.os.Build.VERSION.SDK_INT >= 23) {
-                java.lang.reflect.Method req = Activity.class.getMethod("requestPermissions", String[].class, int.class);
-                req.invoke(this, new String[]{"android.permission.WRITE_EXTERNAL_STORAGE"}, 312);
+                Api23.request(this, "android.permission.WRITE_EXTERNAL_STORAGE", 312);
             }
         } catch (Throwable ignored) {
         }
     }
 
-    /** Android 13+: without POST_NOTIFICATIONS the "updates available" notification is silently dropped. Ask once. */
     private void askNotificationPermissionOnce() {
         if (android.os.Build.VERSION.SDK_INT < 33) return;
         try {
             android.content.SharedPreferences prefs = getSharedPreferences("prefs", MODE_PRIVATE);
             if (prefs.getBoolean("notif_perm_asked", false)) return;
-            java.lang.reflect.Method check = Context.class.getMethod("checkSelfPermission", String.class);
-            int r = (Integer) check.invoke(this, "android.permission.POST_NOTIFICATIONS");
-            if (r == android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+            if (Api23.isGranted(this, "android.permission.POST_NOTIFICATIONS")) return;
             Utils.savePrefs(prefs.edit().putBoolean("notif_perm_asked", true));
             permDialogPending = true;
-            java.lang.reflect.Method req = Activity.class.getMethod("requestPermissions", String[].class, int.class);
-            req.invoke(this, new String[]{"android.permission.POST_NOTIFICATIONS"}, 311);
+            Api23.request(this, "android.permission.POST_NOTIFICATIONS", 311);
         } catch (Throwable ignored) {
         }
     }
@@ -377,11 +370,9 @@ public class MainActivity extends Activity {
     private void buildRootLayout() {
         rootLayout = new FrameLayout(this);
         rootLayout.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.FILL_PARENT));
-        rootLayout.setBackgroundColor(elColor());
-
         LinearLayout originalView = (LinearLayout) LayoutInflater.from(this).inflate(R.layout.main, null);
         originalView.setBackgroundColor(elColor());
-        View headerView = originalView.findViewById(R.id.main_header);
+        headerView = originalView.findViewById(R.id.main_header);
         if (headerView != null) headerView.setBackgroundColor(bgColor());
 
         accountBadgeView = new TextView(this);
@@ -404,16 +395,15 @@ public class MainActivity extends Activity {
         scrollView.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.FILL_PARENT));
         scrollView.setFillViewport(true);
 
-        try {
-            java.lang.reflect.Method m = android.view.View.class.getMethod("setScrollbarFadingEnabled", boolean.class);
-            m.invoke(scrollView, false);
-        } catch (Exception e) {
+        if (android.os.Build.VERSION.SDK_INT >= 5) {
+            try {
+                Api5.setScrollbarFadingEnabled(scrollView, false);
+            } catch (Throwable e) {
+            }
         }
 
         scrollView.setVerticalScrollBarEnabled(true);
         scrollView.addView(originalView);
-
-        listSpacerView = originalView.findViewById(R.id.tabs_list_spacer);
 
         rootLayout.addView(scrollView, 0);
         statusTextView = StatusCenter.create(this);
@@ -456,21 +446,6 @@ public class MainActivity extends Activity {
         listView.setFocusableInTouchMode(true);
         listView.setItemsCanFocus(true);
 
-        searchBox = (EditText) findViewById(R.id.search_box);
-        searchBox.setTextColor(Theme.textPrimary());
-        searchBox.setHintTextColor(Theme.textHint());
-        searchBox.setBackgroundDrawable(Theme.searchBoxBackground());
-        searchBox.setPadding(
-                Theme.dpToPx(this, 8), Theme.dpToPx(this, 6),
-                Theme.dpToPx(this, 40), Theme.dpToPx(this, 6));
-
-        searchClearContainer = findViewById(R.id.search_clear_container);
-        View searchClearIcon = findViewById(R.id.search_clear);
-        if (searchClearIcon instanceof CrossIconView) {
-            ((CrossIconView) searchClearIcon).setColor(Theme.textPrimary());
-        }
-        Theme.applySoftRows(searchClearContainer);
-
         tabApps = (Button) findViewById(R.id.tab_apps);
         tabGames = (Button) findViewById(R.id.tab_games);
         TouchExpander.expand(tabApps);
@@ -488,19 +463,24 @@ public class MainActivity extends Activity {
             }
         }
 
-        View spacer = findViewById(R.id.tabs_list_spacer);
-        if (spacer != null) spacer.setBackgroundColor(bgColor());
-        View searchSpacer = findViewById(R.id.search_spacer);
-        if (searchSpacer != null) searchSpacer.setBackgroundColor(bgColor());
-        View bannerTopSpacer = findViewById(R.id.banner_top_spacer);
-        if (bannerTopSpacer != null) bannerTopSpacer.setBackgroundColor(bgColor());
-        bannerTopSpacerView = bannerTopSpacer;
         syncBannerTopSpacer();
 
         bannerImageWrapper = (FrameLayout) findViewById(R.id.banner_container);
         bannerImageWrapper.setVisibility(View.VISIBLE);
         bannerImageWrapper.setFocusable(true);
         bannerImageWrapper.setBackgroundDrawable(Theme.rowSelectorBackground());
+        bannerImageWrapper.setForeground(bannerFocusFrame());
+    }
+
+    private android.graphics.drawable.Drawable bannerFocusFrame() {
+        android.graphics.drawable.GradientDrawable ring = new android.graphics.drawable.GradientDrawable();
+        ring.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        ring.setColor(0x00000000);
+        ring.setStroke(Math.max(2, Theme.dpToPx(this, 2)), Theme.linkColor());
+        android.graphics.drawable.StateListDrawable sel = new android.graphics.drawable.StateListDrawable();
+        sel.addState(new int[]{android.R.attr.state_focused}, ring);
+        sel.addState(new int[]{}, new android.graphics.drawable.ColorDrawable(0x00000000));
+        return sel;
     }
 
     private void buildBannerContainer() {
@@ -526,27 +506,12 @@ public class MainActivity extends Activity {
         if (isTablet) {
             View row = inflater.inflate(R.layout.banner_row_tablet, mainLayout, false);
             FrameLayout slot = (FrameLayout) row.findViewById(R.id.banner_slot);
-            View itemsContainer = row.findViewById(R.id.banner_items_container);
-            if (itemsContainer != null) itemsContainer.setBackgroundColor(bgColor());
+            bannerSlotView = slot;
             bannerImageWrapper.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             slot.addView(bannerImageWrapper);
 
-            FrameLayout dummySlot = (FrameLayout) row.findViewById(R.id.banner_dummy);
-            if (dummySlot != null && accountBadgeView != null) {
-                if (accountBadgeView.getParent() instanceof ViewGroup) {
-                    ((ViewGroup) accountBadgeView.getParent()).removeView(accountBadgeView);
-                }
-                accountBadgeView.setPadding(
-                        Theme.dpToPx(this, 8), Theme.dpToPx(this, 6),
-                        Theme.dpToPx(this, 8), Theme.dpToPx(this, 6));
-                accountBadgeView.setGravity(android.view.Gravity.RIGHT);
-                FrameLayout.LayoutParams badgeParams = new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                badgeParams.gravity = android.view.Gravity.TOP | android.view.Gravity.RIGHT;
-                dummySlot.addView(accountBadgeView, badgeParams);
-
-                Theme.applyFont(accountBadgeView);
-            }
+            bannerLabelSlot = (FrameLayout) row.findViewById(R.id.banner_dummy);
+            if (accountBadgeView != null) Theme.applyFont(accountBadgeView);
 
             row.setVisibility(View.GONE);
             mainLayout.addView(row, bannerIndex);
@@ -561,6 +526,59 @@ public class MainActivity extends Activity {
             mainLayout.addView(row, bannerIndex);
 
             bannerContainer = row;
+        }
+        syncBannerRow();
+    }
+
+    private void syncBannerRow() {
+        if (bannerContainer == null || tabApps == null) return;
+        boolean rowVisible = bannerPresent;
+        if (bannerSlotView != null) {
+            bannerSlotView.setVisibility(bannerPresent ? View.VISIBLE : View.GONE);
+        }
+        bannerContainer.setVisibility(rowVisible ? View.VISIBLE : View.GONE);
+        syncUpTargets();
+        placeAccountBadge();
+        syncBannerTopSpacer();
+
+        View tabRow = (View) tabApps.getParent();
+        ViewGroup.LayoutParams lp = tabRow.getLayoutParams();
+        if (lp instanceof ViewGroup.MarginLayoutParams) {
+            ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
+            int want = rowVisible ? Theme.dpToPx(this, 10) : 0;
+            if (mlp.topMargin != want) {
+                mlp.topMargin = want;
+                tabRow.setLayoutParams(mlp);
+            }
+        }
+    }
+
+    private void placeAccountBadge() {
+        if (accountBadgeView == null || !(headerView instanceof LinearLayout)) return;
+        boolean inRow = isTablet && bannerPresent && bannerLabelSlot != null;
+        ViewGroup cur = accountBadgeView.getParent() instanceof ViewGroup
+                ? (ViewGroup) accountBadgeView.getParent() : null;
+        if (inRow) {
+            if (cur == bannerLabelSlot) return;
+            if (cur != null) cur.removeView(accountBadgeView);
+            accountBadgeView.setPadding(0, 0, Theme.dpToPx(this, 8), 0);
+            accountBadgeView.setIncludeFontPadding(false);
+            accountBadgeView.setGravity(android.view.Gravity.RIGHT);
+            FrameLayout.LayoutParams badgeParams = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            badgeParams.gravity = android.view.Gravity.TOP | android.view.Gravity.RIGHT;
+            bannerLabelSlot.addView(accountBadgeView, badgeParams);
+        } else {
+            if (cur == headerView) return;
+            if (cur != null) cur.removeView(accountBadgeView);
+            accountBadgeView.setPadding(
+                    Theme.dpToPx(this, 12), Theme.dpToPx(this, 6),
+                    Theme.dpToPx(this, 12), Theme.dpToPx(this, 2));
+            accountBadgeView.setIncludeFontPadding(true);
+            accountBadgeView.setGravity(android.view.Gravity.RIGHT);
+            LinearLayout.LayoutParams badgeParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ((LinearLayout) headerView).addView(accountBadgeView, 0, badgeParams);
         }
     }
 
@@ -606,54 +624,6 @@ public class MainActivity extends Activity {
         return null;
     }
 
-    private void wireSearchBox() {
-        searchBox.addTextChangedListener(new TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            public void afterTextChanged(Editable s) {
-                String query = s.toString().trim();
-
-                searchClearContainer.setVisibility(query.length() > 0 ? View.VISIBLE : View.GONE);
-
-                if (query.equals(currentSearchQuery)) return;
-                currentSearchQuery = query;
-
-                if (scrollView != null && scrollView.getScrollY() > 0) {
-                    scrollView.smoothScrollTo(0, 0);
-                }
-
-                searchHandler.removeCallbacks(searchRunnable);
-                boolean instant = query.length() == 0 || freshCache(1, currentTab, query) != null;
-                searchHandler.postDelayed(searchRunnable, instant ? 0L : SEARCH_DEBOUNCE_MS);
-            }
-        });
-
-        try {
-            searchBox.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
-        } catch (Throwable ignored) {
-        }
-        searchBox.setOnEditorActionListener(new TextView.OnEditorActionListener() {
-            public boolean onEditorAction(TextView v, int actionId, android.view.KeyEvent event) {
-                boolean enter = event != null && event.getAction() == android.view.KeyEvent.ACTION_DOWN
-                        && event.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER;
-                if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH || enter) {
-                    searchHandler.removeCallbacks(searchRunnable);
-                    searchRunnable.run();
-                    return true;
-                }
-                return false;
-            }
-        });
-
-        searchClearContainer.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                searchBox.setText("");
-                searchBox.requestFocus();
-            }
-        });
-    }
-
     private void wireTabButtons() {
         tabApps.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -678,22 +648,23 @@ public class MainActivity extends Activity {
         bannerImageWrapper.setId(ID_BANNER);
         bannerImageWrapper.setNextFocusDownId(R.id.tab_apps);
 
-        searchBox.setNextFocusUpId(ID_BANNER);
-        searchBox.setNextFocusDownId(R.id.tab_apps);
-
-        searchClearContainer.setNextFocusUpId(ID_BANNER);
-        searchClearContainer.setNextFocusDownId(R.id.tab_apps);
-        searchClearContainer.setNextFocusLeftId(R.id.search_box);
-
-        tabApps.setNextFocusUpId(ID_BANNER);
         tabApps.setNextFocusRightId(R.id.tab_games);
         tabApps.setNextFocusDownId(R.id.app_list);
 
-        tabGames.setNextFocusUpId(ID_BANNER);
         tabGames.setNextFocusLeftId(R.id.tab_apps);
         tabGames.setNextFocusDownId(R.id.app_list);
 
         listView.setNextFocusUpId(R.id.tab_apps);
+        syncUpTargets();
+    }
+
+    private void syncUpTargets() {
+        if (tabApps == null || tabGames == null) return;
+        int bar = ghostTitle != null ? ghostTitle.getId() : View.NO_ID;
+        int up = bannerPresent ? ID_BANNER : bar;
+        tabApps.setNextFocusUpId(up);
+        tabGames.setNextFocusUpId(up);
+        if (bannerImageWrapper != null) bannerImageWrapper.setNextFocusUpId(bar);
     }
 
     @Override
@@ -714,6 +685,37 @@ public class MainActivity extends Activity {
 
         refreshAccountStatus(forceAccountCheckOnNextResume);
         forceAccountCheckOnNextResume = false;
+
+        resumeBannerRotation();
+    }
+
+    private int bannerDelayMs(JSONObject b) {
+        int sec = b == null ? 5 : b.optInt("time", 5);
+        if (sec < 2) sec = 2;
+        if (sec > 120) sec = 120;
+        return sec * 1000;
+    }
+
+    private void resumeBannerRotation() {
+        bannerPaused = false;
+        bannerHandler.removeCallbacks(bannerRunnable);
+        if (isDestroyed || bannersList.size() <= 1) return;
+        JSONObject cur = currentBannerIdx < bannersList.size() ? bannersList.get(currentBannerIdx) : null;
+        bannerHandler.postDelayed(bannerRunnable, bannerDelayMs(cur));
+    }
+
+    private void finishBannerFade() {
+        Runnable r = bannerFinishRunnable;
+        if (r == null) return;
+        bannerHandler.removeCallbacks(r);
+        r.run();
+    }
+
+    private void cancelPendingAccountWork() {
+        if (pendingAccountCheck != null) {
+            pendingAccountCheck.cancel();
+            pendingAccountCheck = null;
+        }
     }
 
     private void reloadAll() {
@@ -740,8 +742,9 @@ public class MainActivity extends Activity {
     }
 
     private void refreshAccountStatus(final boolean force) {
-        if (!force && System.currentTimeMillis() - lastAccountCheckMs < ACCOUNT_CHECK_THROTTLE_MS) {
-            return;
+        if (!force && lastAccountCheckMs >= 0) {
+            long since = android.os.SystemClock.elapsedRealtime() - lastAccountCheckMs;
+            if (since >= 0 && since < ACCOUNT_CHECK_THROTTLE_MS) return;
         }
         if (pendingAccountCheck != null) {
             pendingAccountCheck.cancel();
@@ -750,7 +753,7 @@ public class MainActivity extends Activity {
         pendingAccountCheck = AccountManager.check(this, rootLayout, new AccountManager.Callback() {
             public void onResult(boolean loggedIn, String nickname) {
                 pendingAccountCheck = null;
-                lastAccountCheckMs = System.currentTimeMillis();
+                lastAccountCheckMs = android.os.SystemClock.elapsedRealtime();
                 if (isDestroyed) return;
                 Utils.refreshOptionsMenu(MainActivity.this);
                 updateAccountBadge(nickname);
@@ -763,9 +766,11 @@ public class MainActivity extends Activity {
     }
 
     private void syncBannerTopSpacer() {
-        if (bannerTopSpacerView == null || accountBadgeView == null) return;
-        boolean badgeInHeader = !isTablet && accountBadgeView.getVisibility() == View.VISIBLE;
-        bannerTopSpacerView.setVisibility(badgeInHeader ? View.GONE : View.VISIBLE);
+        if (headerView == null || accountBadgeView == null) return;
+        boolean badgeInHeader = accountBadgeView.getParent() == headerView
+                && accountBadgeView.getVisibility() == View.VISIBLE;
+        headerView.setPadding(headerView.getPaddingLeft(), badgeInHeader ? 0 : Theme.dpToPx(this, 10),
+                headerView.getPaddingRight(), headerView.getPaddingBottom());
     }
 
     private void updateAccountBadge(String nickname) {
@@ -775,6 +780,7 @@ public class MainActivity extends Activity {
             accountBadgeView.setVisibility(View.GONE);
             accountBadgeView.setText("");
             syncBannerTopSpacer();
+            syncBannerRow();
             return;
         }
 
@@ -788,9 +794,11 @@ public class MainActivity extends Activity {
         accountBadgeView.setText(spannable);
         accountBadgeView.setVisibility(View.VISIBLE);
         syncBannerTopSpacer();
+        syncBannerRow();
     }
 
     private void performLogout() {
+        cancelPendingAccountWork();
         CookieHelper.clearSessionCookie(UrlBuilder.BASE_URL);
         AccountManager.forceLoggedOut(this);
         Utils.refreshOptionsMenu(this);
@@ -814,6 +822,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        bannerPaused = true;
         searchHandler.removeCallbacks(searchRunnable);
         bannerHandler.removeCallbacks(bannerRunnable);
         if (downloadUi != null) downloadUi.stop();
@@ -834,6 +843,8 @@ public class MainActivity extends Activity {
         SingleInstance.release(this);
         searchHandler.removeCallbacks(searchRunnable);
         bannerHandler.removeCallbacks(bannerRunnable);
+        if (bannerFinishRunnable != null) bannerHandler.removeCallbacks(bannerFinishRunnable);
+        bannerSeq++;
         if (pendingAccountCheck != null) {
             pendingAccountCheck.cancel();
             pendingAccountCheck = null;
@@ -882,7 +893,6 @@ public class MainActivity extends Activity {
         button.setBackgroundDrawable(bg);
         button.setPadding(Theme.dpToPx(this, 12), Theme.dpToPx(this, 8),
                 Theme.dpToPx(this, 12), Theme.dpToPx(this, 8));
-        // Thick label outline that follows the button colour in every state: "Apps", "Games", "All".
         if (button instanceof OutlineButton) {
             int normal = elColor();
             ((OutlineButton) button).setOutlineColors(normal,
@@ -928,8 +938,8 @@ public class MainActivity extends Activity {
     }
 
     private int statusObstructionPx() {
-        if (scrollView == null || listSpacerView == null) return 0;
-        return scrollView.getPaddingTop() + listSpacerView.getBottom() - scrollView.getScrollY();
+        if (scrollView == null || headerView == null) return 0;
+        return scrollView.getPaddingTop() + headerView.getBottom() - scrollView.getScrollY();
     }
 
     private void cancelTransientError() {
@@ -1031,9 +1041,6 @@ public class MainActivity extends Activity {
 
         adapter.measureOnly = true;
         try {
-            // Rows are fixed-size cells (single-line texts, fixed 50dp icon): measure the first and the last
-            // item row, and if they agree, every row in between has the same height. Falls back to measuring
-            // every row when they differ (odd font scale, wrapped text, ...).
             int itemCount = 0;
             int footerIndex = -1;
             for (int i = 0; i < count; i++) {
@@ -1213,7 +1220,6 @@ public class MainActivity extends Activity {
             public void run() {
                 Bitmap bmp = null;
                 boolean wanted;
-                // Don't start downloads while the list is moving; rows that scrolled away meanwhile are dropped below.
                 ScrollGate.awaitIdle();
                 synchronized (inFlight) {
                     ArrayList<ImageView> waiting = inFlight.get(url);
@@ -1501,6 +1507,7 @@ public class MainActivity extends Activity {
     }
 
     private void loadBanners() {
+        final int mySeq = ++bannerLoadSeq;
         Utils.runBackground(new Runnable() {
             public void run() {
                 try {
@@ -1508,36 +1515,48 @@ public class MainActivity extends Activity {
                     String jsonStr = Utils.downloadString(bannerListUrl);
                     JSONObject jsonObj = new JSONObject(jsonStr);
                     final org.json.JSONArray array = jsonObj.optJSONArray("banners");
-                    if (array != null && array.length() > 0) {
-                        runOnUiThread(new Runnable() {
-                            public void run() {
-                                if (isDestroyed) return;
-                                bannersList.clear();
-                                for (int i = 0; i < array.length(); i++) {
-                                    JSONObject b = array.optJSONObject(i);
-                                    if (b != null) bannersList.add(b);
-                                }
+                    if (array == null) return;
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            if (isDestroyed || mySeq != bannerLoadSeq) return;
 
-                                if (bannersList.size() > 0) {
-                                    currentBannerIdx = 0;
-                                    isFrontVisible = true;
-                                    bannerViewFront.setVisibility(View.VISIBLE);
-                                    bannerViewBack.setVisibility(View.INVISIBLE);
+                            bannerHandler.removeCallbacks(bannerRunnable);
+                            finishBannerFade();
+                            bannerSeq++;
+                            bannerSkip = 0;
+                            bannerViewFront.clearAnimation();
+                            bannerViewBack.clearAnimation();
+                            Utils.setLayerType(bannerViewFront, false);
+                            Utils.setLayerType(bannerViewBack, false);
 
-                                    JSONObject first = bannersList.get(0);
-                                    String imgUrl = applyRussianDomain(MainActivity.this, "http://odd-m.w0.am/" + first.optString("image"));
-                                    loadBannerImage(imgUrl, bannerViewFront);
-                                    bannerContainer.setVisibility(View.VISIBLE);
-
-                                    bannerHandler.removeCallbacks(bannerRunnable);
-                                    if (bannersList.size() > 1) {
-                                        int delay = first.optInt("time", 5) * 1000;
-                                        bannerHandler.postDelayed(bannerRunnable, delay);
-                                    }
-                                }
+                            bannersList.clear();
+                            for (int i = 0; i < array.length(); i++) {
+                                JSONObject b = array.optJSONObject(i);
+                                if (b != null) bannersList.add(b);
                             }
-                        });
-                    }
+
+                            if (bannersList.size() == 0) {
+                                bannerPresent = false;
+                                syncBannerRow();
+                                return;
+                            }
+
+                            currentBannerIdx = 0;
+                            isFrontVisible = true;
+                            bannerViewFront.setVisibility(View.VISIBLE);
+                            bannerViewBack.setVisibility(View.INVISIBLE);
+
+                            JSONObject first = bannersList.get(0);
+                            String imgUrl = applyRussianDomain(MainActivity.this, "http://odd-m.w0.am/" + first.optString("image"));
+                            loadBannerImage(imgUrl, bannerViewFront);
+                            bannerPresent = true;
+                            syncBannerRow();
+
+                            if (bannersList.size() > 1 && !bannerPaused) {
+                                bannerHandler.postDelayed(bannerRunnable, bannerDelayMs(first));
+                            }
+                        }
+                    });
                 } catch (Exception e) {
                 }
             }
@@ -1545,55 +1564,97 @@ public class MainActivity extends Activity {
     }
 
     private void switchBanner() {
-        if (bannersList == null || bannersList.size() <= 1) return;
+        if (isDestroyed || bannerPaused || bannersList.size() <= 1) return;
 
-        int nextIdx = (currentBannerIdx + 1) % bannersList.size();
-        JSONObject nextBanner = bannersList.get(nextIdx);
-        String imgUrl = "http://odd-m.w0.am/" + nextBanner.optString("image");
+        final int n = bannersList.size();
+        final int nextIdx = (currentBannerIdx + 1 + bannerSkip) % n;
+        if (nextIdx == currentBannerIdx) {
+            bannerSkip = 0;
+            resumeBannerRotation();
+            return;
+        }
+        final JSONObject nextBanner = bannersList.get(nextIdx);
+        final String url = fixUrl(this, "http://odd-m.w0.am/" + nextBanner.optString("image"));
+        final int seq = ++bannerSeq;
+
+        Bitmap cached = iconCache.get(url);
+        if (cached != null) {
+            applyBannerSwitch(nextIdx, cached, url);
+            return;
+        }
+
+        final DisplayMetrics dm = getResources().getDisplayMetrics();
+        final int maxPx = Math.max(dm.widthPixels, dm.heightPixels);
+        runImage(new Runnable() {
+            public void run() {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                final Bitmap bmp = downloadBitmapWithRetry(url, maxPx, true);
+                if (bmp != null) iconCache.put(url, bmp);
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        if (isDestroyed || seq != bannerSeq) return;
+                        if (bmp != null) {
+                            applyBannerSwitch(nextIdx, bmp, url);
+                        } else {
+                            bannerSkip++;
+                            if (bannerSkip >= bannersList.size()) bannerSkip = 0;
+                            bannerHandler.removeCallbacks(bannerRunnable);
+                            if (!bannerPaused) bannerHandler.postDelayed(bannerRunnable, 3000);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void applyBannerSwitch(int nextIdx, Bitmap bmp, String url) {
+        if (isDestroyed || nextIdx >= bannersList.size()) return;
+
+        finishBannerFade();
 
         final ImageView activeView = isFrontVisible ? bannerViewFront : bannerViewBack;
         final ImageView incomingView = isFrontVisible ? bannerViewBack : bannerViewFront;
 
-        loadBannerImage(imgUrl, incomingView);
+        incomingView.clearAnimation();
+        incomingView.setTag(url);
+        incomingView.setImageBitmap(bmp);
+        incomingView.setVisibility(View.VISIBLE);
 
         final int fadeDur = Utils.isAnimEnabled(this) ? 400 : 0;
-        // Cross-fade as a texture: both images are rendered once into hardware layers for the fade (API 11+).
-        final boolean layered = fadeDur > 0 && Utils.setLayerType(activeView, true) & Utils.setLayerType(incomingView, true);
-        final AlphaAnimation animOut = new AlphaAnimation(1.0f, 0.0f);
-        animOut.setDuration(fadeDur);
-        animOut.setFillAfter(true);
+        if (fadeDur > 0) {
+            Utils.setLayerType(activeView, true);
+            Utils.setLayerType(incomingView, true);
 
-        final AlphaAnimation animIn = new AlphaAnimation(0.0f, 1.0f);
-        animIn.setDuration(fadeDur);
-        animIn.setFillAfter(true);
+            AlphaAnimation animOut = new AlphaAnimation(1.0f, 0.0f);
+            animOut.setDuration(fadeDur);
+            animOut.setFillAfter(true);
+            AlphaAnimation animIn = new AlphaAnimation(0.0f, 1.0f);
+            animIn.setDuration(fadeDur);
 
-        animOut.setAnimationListener(new Animation.AnimationListener() {
-            public void onAnimationStart(Animation animation) {
-                incomingView.setVisibility(View.VISIBLE);
-                incomingView.startAnimation(animIn);
-            }
-            public void onAnimationEnd(Animation animation) {
-                activeView.setVisibility(View.INVISIBLE);
-                if (layered) Utils.setLayerType(activeView, false);
-            }
-            public void onAnimationRepeat(Animation animation) {}
-        });
-        if (layered) {
-            animIn.setAnimationListener(new Animation.AnimationListener() {
-                public void onAnimationStart(Animation animation) {}
-                public void onAnimationEnd(Animation animation) {
+            bannerFinishRunnable = new Runnable() {
+                public void run() {
+                    bannerFinishRunnable = null;
+                    activeView.clearAnimation();
+                    activeView.setVisibility(View.INVISIBLE);
+                    incomingView.clearAnimation();
+                    Utils.setLayerType(activeView, false);
                     Utils.setLayerType(incomingView, false);
                 }
-                public void onAnimationRepeat(Animation animation) {}
-            });
+            };
+            incomingView.startAnimation(animIn);
+            activeView.startAnimation(animOut);
+            bannerHandler.postDelayed(bannerFinishRunnable, fadeDur + 40);
+        } else {
+            activeView.clearAnimation();
+            activeView.setVisibility(View.INVISIBLE);
         }
 
-        activeView.startAnimation(animOut);
         currentBannerIdx = nextIdx;
         isFrontVisible = !isFrontVisible;
+        bannerSkip = 0;
 
-        int delay = nextBanner.optInt("time", 5) * 1000;
-        bannerHandler.postDelayed(bannerRunnable, delay);
+        bannerHandler.removeCallbacks(bannerRunnable);
+        if (!bannerPaused) bannerHandler.postDelayed(bannerRunnable, bannerDelayMs(bannersList.get(nextIdx)));
     }
 
     private void loadData(final boolean scrollToTop) {
@@ -1724,10 +1785,6 @@ public class MainActivity extends Activity {
         hasPrevPages = prevFlag;
         runDeferredAccountRefresh();
 
-        final boolean wasFocused = searchBox != null && searchBox.hasFocus();
-        final int selStart = searchBox != null ? searchBox.getSelectionStart() : 0;
-        final int selEnd = searchBox != null ? searchBox.getSelectionEnd() : 0;
-
         final boolean listHadFocus = listView.hasFocus();
         listView.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
 
@@ -1757,14 +1814,6 @@ public class MainActivity extends Activity {
                                 scrollView.scrollTo(0, 0);
                             } else if (!scrollToTop) {
                                 scrollView.fullScroll(ScrollView.FOCUS_DOWN);
-                            }
-
-                            if (wasFocused && searchBox != null) {
-                                searchBox.requestFocus();
-                                try {
-                                    searchBox.setSelection(selStart, selEnd);
-                                } catch (Exception e) {
-                                }
                             }
                         }
                     });
@@ -1833,6 +1882,7 @@ public class MainActivity extends Activity {
             View clickTarget;
             View divider;
             int themeApplied = -1;
+            boolean emptySlot = false;
         }
 
         class FooterHolder {
@@ -1921,6 +1971,9 @@ public class MainActivity extends Activity {
 
                 if (holder.themeApplied != Theme.CURRENT) {
                     Theme.applyFooter(holder.footerRoot);
+                    holder.footerRoot.setBackgroundColor(bgColor());
+                    View footerSlit = holder.footerRoot.findViewById(R.id.footer_slit);
+                    if (footerSlit != null) footerSlit.setBackgroundColor(bgColor());
                     holder.themeApplied = Theme.CURRENT;
                 }
 
@@ -1980,6 +2033,10 @@ public class MainActivity extends Activity {
                 ViewHolder rh = (ViewHolder) right.getTag();
 
                 if (lh.themeApplied != Theme.CURRENT) {
+                    View slit = row.findViewById(R.id.item_row_slit);
+                    if (slit != null) slit.setBackgroundColor(bgColor());
+                    View slitGap = row.findViewById(R.id.item_row_slit_gap);
+                    if (slitGap != null) slitGap.setBackgroundColor(bgColor());
                     Theme.applyListItem(left);
                     Theme.applyDivider(lh.divider);
                     lh.themeApplied = Theme.CURRENT;
@@ -2005,6 +2062,16 @@ public class MainActivity extends Activity {
                 }
 
                 if (rightIdx < list.size()) {
+                    if (rh.emptySlot) {
+                        rh.emptySlot = false;
+                        Theme.applyListItem(right);
+                        Theme.applyDivider(rh.divider);
+                        right.setClickable(true);
+                        right.setFocusable(true);
+                        rh.txtName.setVisibility(View.VISIBLE);
+                        rh.txtVer.setVisibility(View.VISIBLE);
+                        rh.imgIcon.setVisibility(View.VISIBLE);
+                    }
                     right.setVisibility(View.VISIBLE);
                     rightDivider.setVisibility(View.VISIBLE);
                     final AppItem rightItem = list.get(rightIdx);
@@ -2018,9 +2085,18 @@ public class MainActivity extends Activity {
                         });
                     }
                 } else {
-                    right.setVisibility(View.INVISIBLE);
-                    rightDivider.setVisibility(View.INVISIBLE);
+                    rh.emptySlot = true;
+                    right.setVisibility(View.VISIBLE);
+                    right.setBackgroundColor(bgColor());
                     right.setOnClickListener(null);
+                    right.setClickable(false);
+                    right.setFocusable(false);
+                    rh.txtName.setVisibility(View.INVISIBLE);
+                    rh.txtVer.setVisibility(View.INVISIBLE);
+                    rh.txtRating.setVisibility(View.GONE);
+                    rh.imgIcon.setVisibility(View.INVISIBLE);
+                    rightDivider.setVisibility(View.VISIBLE);
+                    rightDivider.setBackgroundColor(bgColor());
                 }
 
                 return row;
@@ -2172,6 +2248,7 @@ public class MainActivity extends Activity {
     }
 
     private void performDeleteAccount() {
+        cancelPendingAccountWork();
         if (pendingDeleteAccount != null) {
             pendingDeleteAccount.cancel();
             pendingDeleteAccount = null;
@@ -2181,6 +2258,7 @@ public class MainActivity extends Activity {
                 pendingDeleteAccount = null;
                 if (isDestroyed || isFinishing()) return;
                 if (success) {
+                    cancelPendingAccountWork();
                     Toast.makeText(MainActivity.this, R.string.toast_account_deleted, Toast.LENGTH_SHORT).show();
                     CookieHelper.clearSessionCookie(UrlBuilder.BASE_URL);
                     AccountManager.forceLoggedOut(MainActivity.this);

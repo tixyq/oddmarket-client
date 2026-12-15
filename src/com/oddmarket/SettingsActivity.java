@@ -72,10 +72,6 @@ public class SettingsActivity extends Activity {
         buildUi();
     }
 
-    /**
-     * Builds (or rebuilds) the whole screen. Called again after a theme / language change, so the new
-     * settings show up instantly in the same activity instance - no restart, no process kill.
-     */
     private void buildUi() {
         setContentView(R.layout.settings);
         Theme.applyFonts(findViewById(R.id.settings_root));
@@ -341,14 +337,9 @@ public class SettingsActivity extends Activity {
 
     private final Handler uiHandler = new Handler();
 
-    /**
-     * Theme / language were just saved: apply them right away.
-     * This screen is rebuilt in place; every other open screen is refreshed in the background.
-     */
     private void applySettingsLive(final boolean languageChanged) {
         if (languageChanged) Utils.switchLocaleLive(this, getApplicationContext());
         Utils.settingsVersion++;
-        // Not inside the click dispatch: the view tree is about to be replaced.
         uiHandler.post(new Runnable() {
             @Override
             public void run() {
@@ -397,11 +388,6 @@ public class SettingsActivity extends Activity {
     }
 
     private void applyTheme() {
-        View scrollRoot = findViewById(R.id.settings_scroll_root);
-        View innerRoot = findViewById(R.id.settings_root);
-        if (scrollRoot != null) scrollRoot.setBackgroundColor(Theme.windowBackground());
-        if (innerRoot != null) innerRoot.setBackgroundColor(Theme.windowBackground());
-
         Utils.setTextColorById(this, R.id.settings_app_name_text, Theme.textPrimary());
         Utils.setTextColorById(this, R.id.settings_version_text, Theme.textSecondary());
 
@@ -449,7 +435,6 @@ public class SettingsActivity extends Activity {
         DetailsActivity.openByPackage(this, "com.oddmarket");
     }
 
-    /** Touch targets of at least 48dp; the layout itself is unchanged. */
     private void expandTouchAreas() {
         int[] ids = {
                 R.id.settings_cb_rus_fix, R.id.settings_cb_legacy_dl, R.id.settings_cb_blur, R.id.settings_cb_anim,

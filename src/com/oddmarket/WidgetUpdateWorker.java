@@ -166,7 +166,6 @@ public class WidgetUpdateWorker {
             String fixedUrl = MainActivity.fixUrl(appContext, urlStr);
             Bitmap src = Utils.downloadAndDecodeBitmap(fixedUrl, WIDGET_ICON_MAX_PX);
             if (src == null) return null;
-            // RemoteViews are sent over Binder (~1 MB limit shared by all bitmaps): keep icons small.
             int max = Math.max(src.getWidth(), src.getHeight());
             if (max > 96) {
                 float k = 96f / max;

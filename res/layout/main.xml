@@ -11,74 +11,20 @@
         android:orientation="vertical"
         android:focusable="true"
         android:focusableInTouchMode="true"
+        android:paddingTop="10dp"
+        android:paddingBottom="10dp"
         android:layout_width="fill_parent"
         android:layout_height="wrap_content">
-        <View
-            android:id="@+id/banner_top_spacer"
-            android:layout_width="fill_parent"
-            android:layout_height="10dp" />
         <FrameLayout
             android:id="@+id/banner_container"
             android:visibility="gone"
             android:layout_width="fill_parent"
             android:layout_height="wrap_content">
-            <ImageView
-        android:contentDescription="@null"
-                android:id="@+id/banner_image_back"
-                android:visibility="invisible"
-                android:layout_width="fill_parent"
-                android:layout_height="wrap_content"
-                android:scaleType="fitCenter"
-                android:adjustViewBounds="true" />
-            <ImageView
-        android:contentDescription="@null"
-                android:id="@+id/banner_image_front"
-                android:layout_width="fill_parent"
-                android:layout_height="wrap_content"
-                android:scaleType="fitCenter"
-                android:adjustViewBounds="true" />
         </FrameLayout>
 
-        <View
-            android:id="@+id/search_spacer"
-            android:layout_width="fill_parent"
-            android:layout_height="10dp" />
-        <RelativeLayout
-            android:visibility="gone"
-            android:layout_width="fill_parent"
-            android:layout_height="wrap_content">
-            <EditText
-                android:id="@+id/search_box"
-                android:layout_width="fill_parent"
-                android:layout_height="wrap_content"
-                android:hint="@string/search_hint"
-                android:singleLine="true" />
-            <LinearLayout
-                android:id="@+id/search_clear_container"
-                android:layout_width="48dp"
-                android:layout_height="wrap_content"
-                android:paddingLeft="8dp"
-                android:layout_alignTop="@id/search_box"
-                android:layout_alignBottom="@id/search_box"
-                android:layout_alignParentRight="true"
-                android:gravity="center"
-                android:visibility="gone"
-                android:clickable="true"
-                android:focusable="true"
-                android:contentDescription="@string/desc_search_clear">
-                <com.oddmarket.CrossIconView
-                    android:id="@+id/search_clear"
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:background="@drawable/list_item_selector"
-                    android:tag="soft_circle"
-                    android:duplicateParentState="true"
-                    android:clickable="false"
-                    android:focusable="false" />
-            </LinearLayout>
-        </RelativeLayout>
         <LinearLayout
             android:orientation="horizontal"
+            android:layout_marginTop="10dp"
             android:layout_width="fill_parent"
             android:layout_height="wrap_content">
 
@@ -88,6 +34,7 @@
                 android:layout_height="wrap_content"
                 android:text="@string/tab_apps"
                 android:textSize="15sp"
+                android:layout_marginRight="3dp"
                 android:layout_weight="1.0" />
             <com.oddmarket.OutlineButton
                 android:id="@+id/tab_games"
@@ -95,13 +42,10 @@
                 android:layout_height="wrap_content"
                 android:textSize="15sp"
                 android:text="@string/tab_games"
+                android:layout_marginLeft="3dp"
                 android:layout_weight="1.0" />
         </LinearLayout>
     </LinearLayout>
-    <View
-        android:id="@+id/tabs_list_spacer"
-        android:layout_width="fill_parent"
-        android:layout_height="10dp" />
     <ListView
         android:id="@+id/app_list"
         android:layout_width="fill_parent"

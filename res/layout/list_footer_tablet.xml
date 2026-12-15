@@ -10,6 +10,18 @@
         android:layout_width="fill_parent"
         android:layout_height="wrap_content">
 
+        <View
+            android:id="@+id/footer_dummy"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1.0"
+            android:visibility="invisible" />
+
+        <View
+            android:id="@+id/footer_slit"
+            android:layout_width="6dp"
+            android:layout_height="fill_parent" />
+
         <LinearLayout
             android:id="@+id/footer_control_panel"
             android:orientation="horizontal"
@@ -17,7 +29,6 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1.0"
-            android:layout_marginRight="12dp"
             android:paddingTop="8dp"
             android:paddingBottom="8dp">
 
@@ -52,14 +63,6 @@
                 android:src="@drawable/ic_menu_next" />
 
         </LinearLayout>
-
-        <View
-            android:id="@+id/footer_dummy"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1.0"
-            android:layout_marginLeft="12dp"
-            android:visibility="invisible" />
 
     </LinearLayout>
 
